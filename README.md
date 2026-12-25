@@ -1,2 +1,0 @@
-# PICO-Firmware
-YEASIN AI POCKET - PICO
