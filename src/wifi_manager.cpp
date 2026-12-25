@@ -16,10 +16,11 @@ namespace WiFiManagerPico {
 
     Serial.printf("[WiFi] Found %d network(s)\n", count);
 
-    Serial.printf("%d: %s (%ld dBm)\n",
-              i + 1,
-              WiFi.SSID(i).c_str(),
-              (long)WiFi.RSSI(i));
+    for (int i = 0; i < count; i++) {
+      Serial.printf("%d: %s (%ld dBm)\n",
+                    i + 1,
+                    WiFi.SSID(i).c_str(),
+                    (long)WiFi.RSSI(i));
     }
 
     WiFi.scanDelete();
