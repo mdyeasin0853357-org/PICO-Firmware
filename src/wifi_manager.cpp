@@ -27,7 +27,6 @@ namespace WiFiManagerPico {
   }
 
   void update() {
-    // Future Wi-Fi tasks.
   }
 
 }
