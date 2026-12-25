@@ -1,30 +1,26 @@
-#include "wifi_manager.h"
 #include <Arduino.h>
-#include <WiFi.h>
+#include "board_config.h"
+#include "pico_ui.h"
+#include "wifi_manager.h"
+#include "storage_manager.h"
 
-namespace WiFiManagerPico {
+void setup() {
+  Serial.begin(115200);
+  delay(500);
 
-  void begin() {
-    WiFi.mode(WIFI_STA);
-    Serial.println("[WiFi] Manager initialized; not connecting automatically.");
-  }
+  Serial.println("PICO Starting...");
 
-  void scan() {
-    Serial.println("[WiFi] Scanning...");
-    int count = WiFi.scanNetworks();
+  PicoUI::begin();
+  WiFiManagerPico::begin();
+  PicoStorage::begin();
 
-    Serial.printf("[WiFi] Found %d network(s)\n", count);
+  Serial.println("PICO Initialization complete.");
+}
 
-    for (int i = 0; i < count; ++i) {
-      Serial.printf("  %d: %s (%d dBm)\n",
-                    i + 1, WiFi.SSID(i).c_str(), WiFi.RSSI(i));
-    }
+void loop() {
+  PicoUI::update();
+  WiFiManagerPico::update();
+  PicoStorage::update();
 
-    WiFi.scanDelete();
-  }
-
-  void update() {
-    // Future Wi-Fi tasks will be added here.
-  }
-
+  delay(10);
 }
