@@ -1,0 +1,33 @@
+# YEASIN AI POCKET - PICO
+
+**PICO = Personal Intelligence & Creative Operator**
+
+PICO হলো ESP32-S3 ভিত্তিক একটি পকেট AI Assistant প্রকল্প।
+
+## Hardware
+- Board: JC3248W535C_I_Y
+- Processor: ESP32-S3
+- Display: 3.5 inch touchscreen
+- PSRAM: 8MB
+- Flash: 16MB
+- Storage: microSD
+
+## Main Features
+- AI Assistant
+- Bengali and English support
+- Owner Mode and Public Mode
+- Wi-Fi Manager
+- SD Card Storage
+- Browser
+- 3D Models
+- Games
+- Media Player
+
+## Development
+The firmware is being developed gradually.
+Display, touch, SD card and audio drivers
+will be integrated after hardware verification.
+
+## Project Status
+Early development stage.
+Not ready for flashing.
