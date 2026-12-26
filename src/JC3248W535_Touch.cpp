@@ -1,49 +1,91 @@
 
 #include "JC3248W535_Touch.h"
 
-#define TOUCH_SDA 4
-#define TOUCH_SCL 8
-#define TOUCH_ADDR 0x3B
+const uint8_t JC3248W535_Touch::AXS_READ_TOUCHPAD[8] = {
+  0xB5, 0xAB, 0xA5, 0x5A,
+  0x00, 0x00, 0x00, 0x08
+};
 
 bool JC3248W535_Touch::begin() {
-  Wire.begin(TOUCH_SDA, TOUCH_SCL);
+  Wire.begin(JC3248_TOUCH_SDA, JC3248_TOUCH_SCL);
   Wire.setClock(400000);
 
-  Wire.beginTransmission(TOUCH_ADDR);
+  pinMode(JC3248_TOUCH_INT, INPUT);
+
+  Wire.beginTransmission(JC3248_TOUCH_ADDR);
   return Wire.endTransmission() == 0;
 }
 
 bool JC3248W535_Touch::read(TouchPoint &point) {
-  point.touched = false;
+  uint8_t data[8] = {0};
 
-  Wire.beginTransmission(TOUCH_ADDR);
-  Wire.write(0x01);
+  Wire.beginTransmission(JC3248_TOUCH_ADDR);
+  Wire.write(AXS_READ_TOUCHPAD, 8);
 
-  if (Wire.endTransmission(false) != 0) {
+  if (Wire.endTransmission() != 0) {
+    point.touched = false;
     return false;
   }
 
-  uint8_t count = Wire.requestFrom(
-    TOUCH_ADDR, (uint8_t)5
-  );
+  delayMicroseconds(50);
 
-  if (count < 5) {
+  if (Wire.requestFrom(JC3248_TOUCH_ADDR, (uint8_t)8) != 8) {
+    point.touched = false;
     return false;
   }
 
-  uint8_t data[5];
-
-  for (int i = 0; i < 5; i++) {
+  for (int i = 0; i < 8; i++) {
     data[i] = Wire.read();
   }
 
-  if (data[0] == 0) {
-    return true;
+  if (data[0] != 0 || data[1] == 0) {
+    point.touched = false;
+    return false;
   }
 
-  point.x = ((data[1] & 0x0F) << 8) | data[2];
-  point.y = ((data[3] & 0x0F) << 8) | data[4];
-  point.touched = true;
+  uint16_t x = ((data[2] & 0x0F) << 8) | data[3];
+  uint16_t y = ((data[4] & 0x0F) << 8) | data[5];
 
+  switch (currentRotation) {
+    case 1:
+      point.x = y;
+      point.y = 320 - x;
+      break;
+
+    case 2:
+      point.x = 320 - x;
+      point.y = 480 - y;
+      break;
+
+    case 3:
+      point.x = 480 - y;
+      point.y = x;
+      break;
+
+    default:
+      point.x = x;
+      point.y = y;
+      break;
+  }
+
+  if (point.x >= logicalWidth) {
+    point.x = logicalWidth - 1;
+  }
+
+  if (point.y >= logicalHeight) {
+    point.y = logicalHeight - 1;
+  }
+
+  point.touched = true;
   return true;
+}
+
+void JC3248W535_Touch::setRotation(
+    uint8_t rotation,
+    int16_t width,
+    int16_t height
+) {
+  currentRotation = rotation;
+  logicalWidth = width;
+  logicalHeight = height;
 }
