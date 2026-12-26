@@ -11,7 +11,7 @@
 #include "wifi_signal_tools.h"
 
 namespace PicoUI {
-
+static Mode currentMode = Mode::OWNER;
 static const lv_color_t PICO_WHITE = 320;
 static constexpr int SCREEN_H = 480;
 static constexpr int BUFFER_LINES = 40;
