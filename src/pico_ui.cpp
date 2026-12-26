@@ -1,5 +1,7 @@
 
 #include "pico_ui.h"
+#include "JC3248W535_Touch.h"
+
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 
@@ -24,6 +26,11 @@ Arduino_Canvas *gfx = new Arduino_Canvas(
 
 namespace {
   PicoUI::Mode currentMode = PicoUI::Mode::OWNER;
+
+  JC3248W535_Touch touch;
+
+  bool touchReady = false;
+  bool previousTouch = false;
 }
 
 namespace PicoUI {
@@ -53,9 +60,37 @@ namespace PicoUI {
     gfx->flush();
 
     Serial.println("[UI] Display initialized successfully.");
+
+    Serial.println("[TOUCH] Initializing...");
+
+    touchReady = touch.begin();
+
+    if (touchReady) {
+      touch.setRotation(0, 320, 480);
+      Serial.println("[TOUCH] Initialized successfully.");
+    } else {
+      Serial.println("[TOUCH] Initialization FAILED");
+    }
   }
 
   void update() {
+    if (!touchReady) {
+      return;
+    }
+
+    TouchPoint point;
+
+    bool touched = touch.read(point);
+
+    if (touched && !previousTouch) {
+      Serial.printf(
+        "[TOUCH] X: %u, Y: %u\n",
+        point.x,
+        point.y
+      );
+    }
+
+    previousTouch = touched;
   }
 
   void setMode(Mode mode) {
