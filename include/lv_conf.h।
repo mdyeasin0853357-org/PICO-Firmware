@@ -6,37 +6,45 @@
 #include <stdlib.h>
 
 #include "pico_ui.h"
+#include "JC3248W535_Touch.h"
 
 namespace PicoUI {
 
-enum class Mode { OWNER, PUBLIC };
-
 static Mode currentMode = Mode::OWNER;
-static bool displayReady = false;
-
-static Arduino_DataBus *bus = nullptr;
-static Arduino_GFX *panel = nullptr;
-static Arduino_GFX *canvas = nullptr;
-
-static lv_display_t *lvDisplay = nullptr;
-static uint16_t *drawBuffer = nullptr;
 
 static constexpr int SCREEN_W = 320;
 static constexpr int SCREEN_H = 480;
 static constexpr int BUFFER_LINES = 40;
 
+// Display
+static Arduino_DataBus *bus = nullptr;
+static Arduino_GFX *panel = nullptr;
+static Arduino_GFX *canvas = nullptr;
+
+// LVGL
+static lv_display_t *lvDisplay = nullptr;
+static lv_indev_t *lvTouch = nullptr;
+static uint16_t *drawBuffer = nullptr;
+
+// Touch
+static JC3248W535_Touch touch;
+static bool touchReady = false;
+static bool displayReady = false;
+
+// LVGL tick
 static uint32_t getTick() {
     return millis();
 }
 
+// Display flush callback
 static void flushDisplay(
     lv_display_t *display,
     const lv_area_t *area,
     uint8_t *pxMap
 ) {
     if (canvas != nullptr) {
-        uint32_t width = area->x2 - area->x1 + 1;
-        uint32_t height = area->y2 - area->y1 + 1;
+        int32_t width = area->x2 - area->x1 + 1;
+        int32_t height = area->y2 - area->y1 + 1;
 
         canvas->draw16bitRGBBitmap(
             area->x1,
@@ -52,6 +60,30 @@ static void flushDisplay(
     lv_display_flush_ready(display);
 }
 
+// Touch callback for LVGL
+static void touchReadCallback(
+    lv_indev_t *indev,
+    lv_indev_data_t *data
+) {
+    (void)indev;
+
+    if (!touchReady) {
+        data->state = LV_INDEV_STATE_RELEASED;
+        return;
+    }
+
+    TouchPoint point;
+
+    if (touch.read(point) && point.touched) {
+        data->point.x = point.x;
+        data->point.y = point.y;
+        data->state = LV_INDEV_STATE_PRESSED;
+    } else {
+        data->state = LV_INDEV_STATE_RELEASED;
+    }
+}
+
+// Create initial PICO screen
 static void createHomeScreen() {
     lv_obj_t *screen = lv_screen_active();
 
@@ -67,86 +99,147 @@ static void createHomeScreen() {
         0
     );
 
-    // Top title
+    // PICO title
     lv_obj_t *title = lv_label_create(screen);
+
     lv_label_set_text(title, "PICO");
+
     lv_obj_set_style_text_color(
         title,
         lv_color_hex(0xFFFFFF),
         0
     );
+
     lv_obj_set_style_text_font(
         title,
         &lv_font_montserrat_20,
         0
     );
-    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 20, 24);
 
-    // Status text
-    lv_obj_t *status = lv_label_create(screen);
-    lv_label_set_text(status, "Personal Intelligence");
+    lv_obj_align(
+        title,
+        LV_ALIGN_TOP_LEFT,
+        20,
+        24
+    );
+
+    // Subtitle
+    lv_obj_t *subtitle = lv_label_create(screen);
+
+    lv_label_set_text(
+        subtitle,
+        "Personal Intelligence"
+    );
+
     lv_obj_set_style_text_color(
-        status,
+        subtitle,
         lv_color_hex(0xAAB8CC),
         0
     );
+
     lv_obj_set_style_text_font(
-        status,
+        subtitle,
         &lv_font_montserrat_14,
         0
     );
-    lv_obj_align(status, LV_ALIGN_TOP_LEFT, 20, 58);
+
+    lv_obj_align(
+        subtitle,
+        LV_ALIGN_TOP_LEFT,
+        20,
+        58
+    );
 
     // Main card
     lv_obj_t *card = lv_obj_create(screen);
 
     lv_obj_set_size(card, 280, 180);
-    lv_obj_align(card, LV_ALIGN_CENTER, 0, 0);
+
+    lv_obj_align(
+        card,
+        LV_ALIGN_CENTER,
+        0,
+        0
+    );
 
     lv_obj_set_style_radius(card, 24, 0);
+
     lv_obj_set_style_bg_color(
         card,
         lv_color_hex(0x24344D),
         0
     );
-    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+
+    lv_obj_set_style_bg_opa(
+        card,
+        LV_OPA_COVER,
+        0
+    );
+
     lv_obj_set_style_border_width(card, 1, 0);
+
     lv_obj_set_style_border_color(
         card,
         lv_color_hex(0x526987),
         0
     );
 
+    // Card text
     lv_obj_t *message = lv_label_create(card);
-    lv_label_set_text(message, "PICO is ready");
+
+    lv_label_set_text(
+        message,
+        "PICO is ready"
+    );
+
     lv_obj_set_style_text_color(
         message,
         lv_color_hex(0xFFFFFF),
         0
     );
+
     lv_obj_set_style_text_font(
         message,
         &lv_font_montserrat_20,
         0
     );
+
     lv_obj_center(message);
 
-    // Bottom information
+    // Footer
     lv_obj_t *footer = lv_label_create(screen);
-    lv_label_set_text(footer, "LVGL 9.2.2 | ESP32-S3");
+
+    lv_label_set_text(
+        footer,
+        "LVGL 9.2.2 | ESP32-S3"
+    );
+
     lv_obj_set_style_text_color(
         footer,
         lv_color_hex(0x8295B0),
         0
     );
-    lv_obj_align(footer, LV_ALIGN_BOTTOM_MID, 0, -20);
+
+    lv_obj_align(
+        footer,
+        LV_ALIGN_BOTTOM_MID,
+        0,
+        -20
+    );
 }
 
+// Initialize everything
 void begin() {
-    Serial.println("[PICO] Initializing display...");
+    Serial.println("[PICO] Starting display...");
 
+    // QSPI display
     bus = new Arduino_ESP32QSPI(
-        45, 47, 21, 48, 40, 39
+        45,
+        47,
+        21,
+        48,
+        40,
+        39
     );
 
     panel = new Arduino_AXS15231B(
@@ -177,9 +270,11 @@ void begin() {
 
     Serial.println("[PICO] Display initialized.");
 
+    // Initialize LVGL
     lv_init();
     lv_tick_set_cb(getTick);
 
+    // Allocate partial rendering buffer
     size_t bufferBytes =
         SCREEN_W * BUFFER_LINES * sizeof(uint16_t);
 
@@ -197,7 +292,16 @@ void begin() {
         return;
     }
 
-    lvDisplay = lv_display_create(SCREEN_W, SCREEN_H);
+    // Register LVGL display
+    lvDisplay = lv_display_create(
+        SCREEN_W,
+        SCREEN_H
+    );
+
+    if (lvDisplay == nullptr) {
+        Serial.println("[PICO] LVGL display creation failed!");
+        return;
+    }
 
     lv_display_set_color_format(
         lvDisplay,
@@ -217,22 +321,68 @@ void begin() {
         LV_DISPLAY_RENDER_MODE_PARTIAL
     );
 
+    // Initialize touchscreen
+    Serial.println("[PICO] Starting touchscreen...");
+
+    touchReady = touch.begin();
+
+    if (touchReady) {
+        touch.setRotation(
+            0,
+            SCREEN_W,
+            SCREEN_H
+        );
+
+        Serial.println("[PICO] Touch hardware initialized.");
+
+        // Register LVGL pointer input
+        lvTouch = lv_indev_create();
+
+        if (lvTouch != nullptr) {
+            lv_indev_set_type(
+                lvTouch,
+                LV_INDEV_TYPE_POINTER
+            );
+
+            lv_indev_set_read_cb(
+                lvTouch,
+                touchReadCallback
+            );
+
+            lv_indev_set_display(
+                lvTouch,
+                lvDisplay
+            );
+
+            Serial.println("[PICO] LVGL touch registered.");
+        } else {
+            touchReady = false;
+            Serial.println("[PICO] LVGL touch creation failed!");
+        }
+    } else {
+        Serial.println("[PICO] Touch hardware initialization failed!");
+    }
+
+    // Create PICO screen
     createHomeScreen();
 
     displayReady = true;
 
-    Serial.println("[PICO] LVGL initialized.");
+    Serial.println("[PICO] Initialization complete.");
 }
 
+// Main update
 void update() {
     if (!displayReady) {
         return;
     }
 
     lv_timer_handler();
+
     delay(5);
 }
 
+// Owner/Public mode
 void setMode(Mode mode) {
     currentMode = mode;
 }
