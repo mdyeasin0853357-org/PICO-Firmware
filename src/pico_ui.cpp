@@ -10,7 +10,7 @@
 
 #define PICO_BL 1
 
-// Original QSPI display configuration — unchanged
+// Original QSPI display configuration
 static Arduino_DataBus *picoBus = new Arduino_ESP32QSPI(
     45, 47, 21, 48, 40, 39
 );
@@ -65,7 +65,7 @@ static const uint16_t MUTED    = 0xBDF7;
 static const uint16_t PURPLE   = 0x9B7F;
 static const uint16_t GOLD     = 0xFEA0;
 static const uint16_t GREEN    = 0x47E9;
-static const uint16_t RED      = 0xF986;
+static const uint16_t PICO_RED = 0xF986;
 static const uint16_t BORDER   = 0x5AEB;
 
 static const char* appNames[] = {
@@ -181,16 +181,20 @@ static void drawHome() {
 
     card(x, y, 142, 51, CARD);
 
-    picoPanel->fillCircle(x + 17, y + 17, 7,
-        (index % 2) ? GOLD : PURPLE);
+    picoPanel->fillCircle(
+      x + 17, y + 17, 7,
+      (index % 2) ? GOLD : PURPLE
+    );
 
     text(appNames[index], x + 31, y + 10, 1);
     text("Open app", x + 31, y + 29, 1, MUTED);
   }
 
   card(110, 410, 100, 16, CARD2);
-  text(appPage == 0 ? "PAGE 1 / 2" : "PAGE 2 / 2",
-       126, 413, 1, WHITE);
+  text(
+    appPage == 0 ? "PAGE 1 / 2" : "PAGE 2 / 2",
+    126, 413, 1, WHITE
+  );
 
   drawBottomBar();
   present();
@@ -208,13 +212,14 @@ static void drawWifi() {
   card(12, 117, 296, 38, CARD2);
   text("SCAN NETWORKS", 85, 130, 1, WHITE);
 
-  if (WiFiManagerPico::getNetworkCount() == 0) {
+  int count = WiFiManagerPico::getNetworkCount();
+
+  if (count == 0) {
     card(12, 164, 296, 70);
     text("No networks loaded", 25, 184, 1, MUTED);
     text("Tap SCAN NETWORKS", 25, 205, 1, GOLD);
   }
 
-  int count = WiFiManagerPico::getNetworkCount();
   if (count > 5) count = 5;
 
   for (int i = 0; i < count; i++) {
@@ -231,8 +236,11 @@ static void drawWifi() {
     );
 
     char signal[20];
-    snprintf(signal, sizeof(signal), "%d dBm",
-      WiFiManagerPico::getNetworkRSSI(i));
+
+    snprintf(
+      signal, sizeof(signal), "%d dBm",
+      WiFiManagerPico::getNetworkRSSI(i)
+    );
 
     text(signal, 238, y + 14, 1, GOLD);
   }
@@ -260,9 +268,11 @@ static void drawPassword() {
   card(12, 125, 296, 43, CARD2);
 
   char hidden[65];
+
   for (int i = 0; i < passwordLength; i++) {
     hidden[i] = '*';
   }
+
   hidden[passwordLength] = '\0';
 
   text(hidden, 24, 140, 2);
@@ -373,6 +383,7 @@ static void drawMedia() {
   text("Media Player", 18, 86, 2);
 
   card(12, 120, 296, 190);
+
   picoPanel->fillCircle(160, 205, 38, PURPLE);
 
   picoPanel->fillTriangle(
@@ -407,14 +418,20 @@ static void drawSettings() {
 
   card(12, 266, 296, 60);
   text("Wi-Fi", 28, 283, 2);
-  text(WiFi.status() == WL_CONNECTED ?
-       "Connected" : "Disconnected",
-       28, 306, 1, MUTED);
+
+  text(
+    WiFi.status() == WL_CONNECTED ?
+    "Connected" : "Disconnected",
+    28, 306, 1, MUTED
+  );
 
   card(12, 339, 296, 60);
   text("Touch", 28, 356, 2);
-  text(touchReady ? "Initialized" : "Unavailable",
-       28, 379, 1, MUTED);
+
+  text(
+    touchReady ? "Initialized" : "Unavailable",
+    28, 379, 1, MUTED
+  );
 
   drawBottomBar();
   present();
@@ -501,7 +518,6 @@ static void handlePasswordTap(int x, int y) {
 
 static void handleTap(int x, int y) {
 
-  // Bottom navigation
   if (y >= 430) {
     if (x < 95) {
       appPage = 0;
@@ -523,13 +539,7 @@ static void handleTap(int x, int y) {
 
   if (currentPage == Page::HOME) {
 
-    if (y >= 181 && y < 409) {
-      if (y >= 395) {
-        appPage = appPage == 0 ? 1 : 0;
-        drawHome();
-        return;
-      }
-
+    if (y >= 181 && y < 395) {
       int row = (y - 181) / 57;
       int col = x < 160 ? 0 : 1;
       int index = appPage * 8 + row * 2 + col;
@@ -538,9 +548,16 @@ static void handleTap(int x, int y) {
       return;
     }
 
+    if (y >= 395 && y < 427) {
+      appPage = appPage == 0 ? 1 : 0;
+      drawHome();
+      return;
+    }
+
     if (y >= 121 && y < 170) {
       drawApp(0);
     }
+
     return;
   }
 
@@ -574,9 +591,11 @@ static void handleTap(int x, int y) {
 
           drawWifi();
         }
+
         return;
       }
     }
+
     return;
   }
 
