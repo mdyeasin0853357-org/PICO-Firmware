@@ -990,6 +990,7 @@ static void showWiFi() {
 // PUBLIC API
 // --------------------------------------------------
 
+
 void begin() {
     Serial.println("[PICO] Starting display...");
 
@@ -1023,8 +1024,6 @@ void begin() {
     canvas->fillScreen(BLACK);
     canvas->flush();
 
-    Serial.println("[PICO] Display initialized.");
-
     lv_init();
     lv_tick_set_cb(getTick);
 
@@ -1041,18 +1040,90 @@ void begin() {
     }
 
     if (drawBuffer == nullptr) {
-        Serial.println("[PICO] LVGL buffer allocation failed!");
+        Serial.println("[PICO] Buffer allocation failed!");
         return;
     }
 
-    lvDisplay = lv_display_create(
-        SCREEN_W,
-        SCREEN_H
-    );
+    lvDisplay = lv_display_create(SCREEN_W, SCREEN_H);
 
     if (lvDisplay == nullptr) {
-        Serial.println("[PICO] LVGL display creation failed!");
+        Serial.println("[PICO] Display creation failed!");
         return;
     }
 
-    lv
+    lv_display_set_color_format(
+        lvDisplay,
+        LV_COLOR_FORMAT_RGB565
+    );
+
+    lv_display_set_flush_cb(
+        lvDisplay,
+        flushDisplay
+    );
+
+    lv_display_set_buffers(
+        lvDisplay,
+        drawBuffer,
+        nullptr,
+        bufferBytes,
+        LV_DISPLAY_RENDER_MODE_PARTIAL
+    );
+
+    // Touch initialization
+    touchReady = touch.begin();
+
+    if (touchReady) {
+        touch.setRotation(0, SCREEN_W, SCREEN_H);
+
+        lvTouch = lv_indev_create();
+
+        if (lvTouch != nullptr) {
+            lv_indev_set_type(
+                lvTouch,
+                LV_INDEV_TYPE_POINTER
+            );
+
+            lv_indev_set_read_cb(
+                lvTouch,
+                touchReadCallback
+            );
+
+            lv_indev_set_display(
+                lvTouch,
+                lvDisplay
+            );
+
+            Serial.println("[PICO] Touch registered.");
+        } else {
+            touchReady = false;
+        }
+    }
+
+    // Initialize Wi-Fi manager
+    Serial.println("[PICO] Starting UI...");
+
+    showHome();
+
+    displayReady = true;
+
+    Serial.println("[PICO] UI ready.");
+}
+
+void update() {
+    if (!displayReady) {
+        return;
+    }
+
+    lv_timer_handler();
+    delay(5);
+}
+
+void setMode(Mode mode) {
+    currentMode = mode;
+}
+
+Mode getMode() {
+    return currentMode;
+}
+
+} // namespace PicoUI
