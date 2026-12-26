@@ -1,3 +1,4 @@
+
 #pragma once
 
 #include <Arduino.h>
@@ -27,8 +28,9 @@ public:
 
 private:
   uint8_t currentRotation = 0;
+
   int16_t logicalWidth = 320;
   int16_t logicalHeight = 480;
 
-  static const uint8_t AXS_READ_TOUCHPAD[11];
+  static const uint8_t AXS_READ_TOUCHPAD[8];
 };
