@@ -38,7 +38,8 @@ static int selectedPage = 0;
 
 static const lv_color_t BG =
     lv_color_hex(0x0B1020);
-static const lv_color_t WHITE =
+
+static const lv_color_t PICO_WHITE =
     lv_color_hex(0xFFFFFF);
 
 static const lv_color_t MUTED =
