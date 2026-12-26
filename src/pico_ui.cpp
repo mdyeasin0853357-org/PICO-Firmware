@@ -12,7 +12,7 @@
 
 namespace PicoUI {
 
-static constexpr int SCREEN_W = 320;
+static const lv_color_t PICO_WHITE = 320;
 static constexpr int SCREEN_H = 480;
 static constexpr int BUFFER_LINES = 40;
 
