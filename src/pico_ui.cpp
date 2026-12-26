@@ -898,8 +898,8 @@ static void showWiFi() {
     lv_obj_t *networkTitle = makeLabel(
         screen,
         "Available Networks",
-        &lv_font_montserrat_14,
-        WHITE
+    &lv_font_montserrat_14,
+PICO_WHITE
     );
 
     lv_obj_align(
