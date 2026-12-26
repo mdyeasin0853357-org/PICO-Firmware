@@ -829,7 +829,7 @@ static void showWiFi() {
 
     lv_obj_set_style_text_color(
         wifiStatusLabel,
-        WHITE,
+        PICO_WHITE,
         0
     );
 
