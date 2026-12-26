@@ -9,7 +9,7 @@
 #include "JC3248W535_Touch.h"
 
 namespace PicoUI {
-
+static const lv_color_t PICO_WHITE = lv_color_make(255, 255, 255);
 static Mode currentMode = Mode::OWNER;
 
 static constexpr int SCREEN_W = 320;
