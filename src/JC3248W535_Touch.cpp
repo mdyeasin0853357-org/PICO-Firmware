@@ -1,3 +1,4 @@
+
 #include "JC3248W535_Touch.h"
 
 const uint8_t JC3248W535_Touch::AXS_READ_TOUCHPAD[11] = {
@@ -14,7 +15,15 @@ bool JC3248W535_Touch::begin() {
 
   Wire.beginTransmission(JC3248_TOUCH_ADDR);
 
-  return Wire.endTransmission() == 0;
+  bool ready = (Wire.endTransmission() == 0);
+
+  if (ready) {
+    Serial.println("[TOUCH] I2C device detected.");
+  } else {
+    Serial.println("[TOUCH] I2C device not detected.");
+  }
+
+  return ready;
 }
 
 bool JC3248W535_Touch::read(TouchPoint &point) {
@@ -48,7 +57,19 @@ bool JC3248W535_Touch::read(TouchPoint &point) {
     data[i] = Wire.read();
   }
 
-  if (data[1] == 0) {
+  static unsigned long lastRawLog = 0;
+
+  if (millis() - lastRawLog >= 500) {
+    Serial.printf(
+      "[TOUCH RAW] %02X %02X %02X %02X %02X %02X %02X %02X\n",
+      data[0], data[1], data[2], data[3],
+      data[4], data[5], data[6], data[7]
+    );
+
+    lastRawLog = millis();
+  }
+
+  if (data[0] == 0 || data[1] == 0) {
     point.touched = false;
     return false;
   }
@@ -58,14 +79,6 @@ bool JC3248W535_Touch::read(TouchPoint &point) {
 
   point.x = x;
   point.y = y;
-
-  if (point.x >= logicalWidth) {
-    point.x = logicalWidth - 1;
-  }
-
-  if (point.y >= logicalHeight) {
-    point.y = logicalHeight - 1;
-  }
 
   point.touched = true;
 
