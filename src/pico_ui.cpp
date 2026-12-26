@@ -898,7 +898,7 @@ static void showWiFi() {
     lv_obj_t *networkTitle = makeLabel(
         screen,
         "Available Networks",
-        &lv_font_montserrat_16,
+        &lv_font_montserrat_14,
         WHITE
     );
 
