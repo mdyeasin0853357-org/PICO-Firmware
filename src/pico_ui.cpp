@@ -10,7 +10,6 @@
 
 #define PICO_BL 1
 
-// Original QSPI display configuration
 static Arduino_DataBus *picoBus = new Arduino_ESP32QSPI(
     45, 47, 21, 48, 40, 39
 );
@@ -57,16 +56,17 @@ static int selectedNetwork = -1;
 static char password[65] = "";
 static int passwordLength = 0;
 
-static const uint16_t BG       = 0x1082;
-static const uint16_t CARD     = 0x2128;
-static const uint16_t CARD2    = 0x318C;
-static const uint16_t WHITE    = 0xFFFF;
-static const uint16_t MUTED    = 0xBDF7;
-static const uint16_t PURPLE   = 0x9B7F;
-static const uint16_t GOLD     = 0xFEA0;
-static const uint16_t GREEN    = 0x47E9;
-static const uint16_t PICO_RED = 0xF986;
-static const uint16_t BORDER   = 0x5AEB;
+// PICO color constants: avoid Arduino_GFX macro conflicts
+static const uint16_t PICO_BG       = 0x1082;
+static const uint16_t PICO_CARD     = 0x2128;
+static const uint16_t PICO_CARD2    = 0x318C;
+static const uint16_t PICO_WHITE    = 0xFFFF;
+static const uint16_t PICO_MUTED    = 0xBDF7;
+static const uint16_t PICO_PURPLE   = 0x9B7F;
+static const uint16_t PICO_GOLD     = 0xFEA0;
+static const uint16_t PICO_GREEN    = 0x47E9;
+static const uint16_t PICO_RED      = 0xF986;
+static const uint16_t PICO_BORDER   = 0x5AEB;
 
 static const char* appNames[] = {
   "AI Assistant",
@@ -114,17 +114,17 @@ static void present() {
 
 static void card(
     int x, int y, int w, int h,
-    uint16_t color = CARD
+    uint16_t color = PICO_CARD
 ) {
   picoPanel->fillRoundRect(x, y, w, h, 12, color);
-  picoPanel->drawRoundRect(x, y, w, h, 12, BORDER);
+  picoPanel->drawRoundRect(x, y, w, h, 12, PICO_BORDER);
 }
 
 static void text(
     const char* value,
     int x, int y,
     uint8_t size = 1,
-    uint16_t color = WHITE
+    uint16_t color = PICO_WHITE
 ) {
   picoPanel->setTextColor(color);
   picoPanel->setTextSize(size);
@@ -135,17 +135,17 @@ static void text(
 static void drawTopBar() {
   card(10, 8, 300, 58);
 
-  picoPanel->fillCircle(278, 36, 19, PURPLE);
-  picoPanel->drawCircle(278, 36, 22, GOLD);
-  picoPanel->fillCircle(278, 36, 8, BG);
+  picoPanel->fillCircle(278, 36, 19, PICO_PURPLE);
+  picoPanel->drawCircle(278, 36, 22, PICO_GOLD);
+  picoPanel->fillCircle(278, 36, 8, PICO_BG);
 
   text("PICO", 23, 19, 2);
-  text("Personal Intelligence", 23, 43, 1, MUTED);
+  text("Personal Intelligence", 23, 43, 1, PICO_MUTED);
 
   text(
     WiFi.status() == WL_CONNECTED ? "ONLINE" : "OFFLINE",
     208, 15, 1,
-    WiFi.status() == WL_CONNECTED ? GREEN : MUTED
+    WiFi.status() == WL_CONNECTED ? PICO_GREEN : PICO_MUTED
   );
 }
 
@@ -161,16 +161,16 @@ static void drawBottomBar() {
 static void drawHome() {
   currentPage = Page::HOME;
 
-  picoPanel->fillScreen(BG);
+  picoPanel->fillScreen(PICO_BG);
   drawTopBar();
 
   text("Good day!", 18, 80, 2);
-  text("Your personal smart space", 18, 104, 1, MUTED);
+  text("Your personal smart space", 18, 104, 1, PICO_MUTED);
 
-  card(12, 121, 296, 49, CARD2);
-  picoPanel->fillCircle(37, 145, 12, GOLD);
+  card(12, 121, 296, 49, PICO_CARD2);
+  picoPanel->fillCircle(37, 145, 12, PICO_GOLD);
   text("PICO Assistant", 58, 133, 2);
-  text("Ready for your command", 58, 153, 1, MUTED);
+  text("Ready for your command", 58, 153, 1, PICO_MUTED);
 
   int start = appPage * 8;
 
@@ -179,21 +179,21 @@ static void drawHome() {
     int x = (i % 2) == 0 ? 12 : 166;
     int y = 181 + (i / 2) * 57;
 
-    card(x, y, 142, 51, CARD);
+    card(x, y, 142, 51);
 
     picoPanel->fillCircle(
       x + 17, y + 17, 7,
-      (index % 2) ? GOLD : PURPLE
+      (index % 2) ? PICO_GOLD : PICO_PURPLE
     );
 
     text(appNames[index], x + 31, y + 10, 1);
-    text("Open app", x + 31, y + 29, 1, MUTED);
+    text("Open app", x + 31, y + 29, 1, PICO_MUTED);
   }
 
-  card(110, 410, 100, 16, CARD2);
+  card(110, 410, 100, 16, PICO_CARD2);
   text(
     appPage == 0 ? "PAGE 1 / 2" : "PAGE 2 / 2",
-    126, 413, 1, WHITE
+    126, 413, 1, PICO_WHITE
   );
 
   drawBottomBar();
@@ -203,21 +203,21 @@ static void drawHome() {
 static void drawWifi() {
   currentPage = Page::WIFI;
 
-  picoPanel->fillScreen(BG);
+  picoPanel->fillScreen(PICO_BG);
   drawTopBar();
 
   text("Wi-Fi Networks", 17, 82, 2);
-  text("Choose a network to connect", 17, 105, 1, MUTED);
+  text("Choose a network to connect", 17, 105, 1, PICO_MUTED);
 
-  card(12, 117, 296, 38, CARD2);
-  text("SCAN NETWORKS", 85, 130, 1, WHITE);
+  card(12, 117, 296, 38, PICO_CARD2);
+  text("SCAN NETWORKS", 85, 130, 1, PICO_WHITE);
 
   int count = WiFiManagerPico::getNetworkCount();
 
   if (count == 0) {
     card(12, 164, 296, 70);
-    text("No networks loaded", 25, 184, 1, MUTED);
-    text("Tap SCAN NETWORKS", 25, 205, 1, GOLD);
+    text("No networks loaded", 25, 184, 1, PICO_MUTED);
+    text("Tap SCAN NETWORKS", 25, 205, 1, PICO_GOLD);
   }
 
   if (count > 5) count = 5;
@@ -232,7 +232,7 @@ static void drawWifi() {
     text(name.c_str(), 24, y + 7, 1);
     text(
       WiFiManagerPico::isNetworkSecure(i) ? "LOCK" : "OPEN",
-      24, y + 25, 1, MUTED
+      24, y + 25, 1, PICO_MUTED
     );
 
     char signal[20];
@@ -242,12 +242,12 @@ static void drawWifi() {
       WiFiManagerPico::getNetworkRSSI(i)
     );
 
-    text(signal, 238, y + 14, 1, GOLD);
+    text(signal, 238, y + 14, 1, PICO_GOLD);
   }
 
   if (WiFi.status() == WL_CONNECTED) {
-    text("Connected:", 18, 414, 1, GREEN);
-    text(WiFi.SSID().c_str(), 100, 414, 1, WHITE);
+    text("Connected:", 18, 414, 1, PICO_GREEN);
+    text(WiFi.SSID().c_str(), 100, 414, 1, PICO_WHITE);
   }
 
   drawBottomBar();
@@ -257,15 +257,15 @@ static void drawWifi() {
 static void drawPassword() {
   currentPage = Page::PASSWORD;
 
-  picoPanel->fillScreen(BG);
+  picoPanel->fillScreen(PICO_BG);
   drawTopBar();
 
   text("Wi-Fi Password", 17, 80, 2);
 
   String ssid = WiFiManagerPico::getNetworkSSID(selectedNetwork);
-  text(ssid.c_str(), 18, 106, 1, GOLD);
+  text(ssid.c_str(), 18, 106, 1, PICO_GOLD);
 
-  card(12, 125, 296, 43, CARD2);
+  card(12, 125, 296, 43, PICO_CARD2);
 
   char hidden[65];
 
@@ -294,20 +294,20 @@ static void drawPassword() {
       int x = startX + c * keyWidth;
       int y = 185 + r * 43;
 
-      card(x, y, 25, 36, CARD2);
+      card(x, y, 25, 36, PICO_CARD2);
 
       char key[2] = {rows[r][c], '\0'};
       text(key, x + 8, y + 11, 1);
     }
   }
 
-  card(12, 360, 140, 36, CARD2);
+  card(12, 360, 140, 36, PICO_CARD2);
   text("SPACE", 58, 373, 1);
 
-  card(166, 360, 142, 36, GREEN);
-  text("CONNECT", 204, 373, 1, BG);
+  card(166, 360, 142, 36, PICO_GREEN);
+  text("CONNECT", 204, 373, 1, PICO_BG);
 
-  text("Tap keys to enter password", 47, 411, 1, MUTED);
+  text("Tap keys to enter password", 47, 411, 1, PICO_MUTED);
 
   drawBottomBar();
   present();
@@ -316,31 +316,31 @@ static void drawPassword() {
 static void drawApp(int index) {
   currentPage = Page::APP;
 
-  picoPanel->fillScreen(BG);
+  picoPanel->fillScreen(PICO_BG);
   drawTopBar();
 
   text(appNames[index], 18, 86, 2);
 
-  card(12, 117, 296, 200, CARD);
+  card(12, 117, 296, 200);
 
-  picoPanel->fillCircle(160, 174, 29, PURPLE);
-  picoPanel->drawCircle(160, 174, 34, GOLD);
+  picoPanel->fillCircle(160, 174, 29, PICO_PURPLE);
+  picoPanel->drawCircle(160, 174, 34, PICO_GOLD);
 
-  text("PICO APP", 125, 222, 1, GOLD);
-  text(appDetails[index], 35, 254, 1, WHITE);
+  text("PICO APP", 125, 222, 1, PICO_GOLD);
+  text(appDetails[index], 35, 254, 1, PICO_WHITE);
 
-  text("Module status:", 35, 280, 1, MUTED);
-  text("Integration pending", 35, 298, 1, GOLD);
+  text("Module status:", 35, 280, 1, PICO_MUTED);
+  text("Integration pending", 35, 298, 1, PICO_GOLD);
 
   if (index == 8 || index == 14) {
-    text("SD storage module", 35, 336, 1, MUTED);
+    text("SD storage module", 35, 336, 1, PICO_MUTED);
   }
 
   if (index == 9) {
-    text("MJPEG-AVI player planned", 35, 336, 1, MUTED);
+    text("MJPEG-AVI player planned", 35, 336, 1, PICO_MUTED);
   }
 
-  card(70, 370, 180, 38, CARD2);
+  card(70, 370, 180, 38, PICO_CARD2);
   text("BACK TO HOME", 112, 383, 1);
 
   drawBottomBar();
@@ -350,25 +350,25 @@ static void drawApp(int index) {
 static void drawFiles() {
   currentPage = Page::FILES;
 
-  picoPanel->fillScreen(BG);
+  picoPanel->fillScreen(PICO_BG);
   drawTopBar();
 
   text("My Files", 18, 86, 2);
-  text("Storage manager", 18, 110, 1, MUTED);
+  text("Storage manager", 18, 110, 1, PICO_MUTED);
 
   card(12, 130, 296, 65);
   text("SD CARD", 28, 148, 2);
-  text("Card detection pending", 28, 174, 1, MUTED);
+  text("Card detection pending", 28, 174, 1, PICO_MUTED);
 
   card(12, 207, 296, 65);
   text("VIDEOS", 28, 225, 2);
-  text("Open media player", 28, 251, 1, MUTED);
+  text("Open media player", 28, 251, 1, PICO_MUTED);
 
   card(12, 284, 296, 65);
   text("DOWNLOADS", 28, 302, 2);
-  text("Downloaded files", 28, 328, 1, MUTED);
+  text("Downloaded files", 28, 328, 1, PICO_MUTED);
 
-  text("SD pins must be verified first", 30, 390, 1, GOLD);
+  text("SD pins must be verified first", 30, 390, 1, PICO_GOLD);
 
   drawBottomBar();
   present();
@@ -377,24 +377,24 @@ static void drawFiles() {
 static void drawMedia() {
   currentPage = Page::MEDIA;
 
-  picoPanel->fillScreen(BG);
+  picoPanel->fillScreen(PICO_BG);
   drawTopBar();
 
   text("Media Player", 18, 86, 2);
 
   card(12, 120, 296, 190);
 
-  picoPanel->fillCircle(160, 205, 38, PURPLE);
+  picoPanel->fillCircle(160, 205, 38, PICO_PURPLE);
 
   picoPanel->fillTriangle(
-    150, 185, 150, 225, 181, 205, WHITE
+    150, 185, 150, 225, 181, 205, PICO_WHITE
   );
 
-  text("SD VIDEO PLAYER", 94, 265, 1, GOLD);
+  text("SD VIDEO PLAYER", 94, 265, 1, PICO_GOLD);
 
-  card(12, 329, 296, 53, CARD2);
+  card(12, 329, 296, 53, PICO_CARD2);
   text("MJPEG-AVI support planned", 32, 348, 1);
-  text("SD card setup required", 32, 367, 1, MUTED);
+  text("SD card setup required", 32, 367, 1, PICO_MUTED);
 
   drawBottomBar();
   present();
@@ -403,18 +403,18 @@ static void drawMedia() {
 static void drawSettings() {
   currentPage = Page::SETTINGS;
 
-  picoPanel->fillScreen(BG);
+  picoPanel->fillScreen(PICO_BG);
   drawTopBar();
 
   text("Settings", 18, 86, 2);
 
   card(12, 120, 296, 60);
   text("Owner Mode", 28, 137, 2);
-  text("PICO device profile", 28, 160, 1, MUTED);
+  text("PICO device profile", 28, 160, 1, PICO_MUTED);
 
   card(12, 193, 296, 60);
   text("Display", 28, 210, 2);
-  text("320 x 480", 28, 233, 1, MUTED);
+  text("320 x 480", 28, 233, 1, PICO_MUTED);
 
   card(12, 266, 296, 60);
   text("Wi-Fi", 28, 283, 2);
@@ -422,7 +422,7 @@ static void drawSettings() {
   text(
     WiFi.status() == WL_CONNECTED ?
     "Connected" : "Disconnected",
-    28, 306, 1, MUTED
+    28, 306, 1, PICO_MUTED
   );
 
   card(12, 339, 296, 60);
@@ -430,7 +430,7 @@ static void drawSettings() {
 
   text(
     touchReady ? "Initialized" : "Unavailable",
-    28, 379, 1, MUTED
+    28, 379, 1, PICO_MUTED
   );
 
   drawBottomBar();
@@ -642,7 +642,7 @@ void begin() {
 
   Serial.println("[UI] Display initialized.");
 
-  picoPanel->fillScreen(BG);
+  picoPanel->fillScreen(PICO_BG);
   present();
 
   Serial.println("[TOUCH] Initializing...");
