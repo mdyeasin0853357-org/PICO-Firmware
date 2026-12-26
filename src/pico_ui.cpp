@@ -11,6 +11,7 @@
 #include "wifi_signal_tools.h"
 
 namespace PicoUI {
+static const lv_color_t PICO_WHITE = lv_color_make(255, 255, 255);
 static Mode currentMode = Mode::OWNER;
 static const lv_color_t PICO_WHITE = 320;
 static constexpr int SCREEN_H = 480;
@@ -38,7 +39,6 @@ static int selectedPage = 0;
 
 static const lv_color_t BG =
     lv_color_hex(0x0B1020);
-
 static const lv_color_t WHITE =
     lv_color_hex(0xFFFFFF);
 
