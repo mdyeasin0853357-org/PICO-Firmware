@@ -1,696 +1,1058 @@
 
 #include <Arduino.h>
-#include <WiFi.h>
 #include <Arduino_GFX_Library.h>
-#include <string.h>
+#include <lvgl.h>
+#include <esp_heap_caps.h>
+#include <stdlib.h>
 
 #include "pico_ui.h"
 #include "JC3248W535_Touch.h"
 #include "wifi_manager.h"
-
-#define PICO_BL 1
-
-static Arduino_DataBus *picoBus = new Arduino_ESP32QSPI(
-    45, 47, 21, 48, 40, 39
-);
-
-static Arduino_GFX *picoPanelOutput = new Arduino_AXS15231B(
-    picoBus,
-    GFX_NOT_DEFINED,
-    0,
-    false,
-    320,
-    480
-);
-
-static Arduino_Canvas *picoPanel = new Arduino_Canvas(
-    320, 480, picoPanelOutput, 0, 0, 0
-);
-
-static JC3248W535_Touch picoTouch;
+#include "wifi_signal_tools.h"
 
 namespace PicoUI {
 
-enum class Page {
-  HOME,
-  WIFI,
-  PASSWORD,
-  APP,
-  FILES,
-  MEDIA,
-  SETTINGS
-};
+static constexpr int SCREEN_W = 320;
+static constexpr int SCREEN_H = 480;
+static constexpr int BUFFER_LINES = 40;
 
-static Mode currentMode = Mode::OWNER;
-static Page currentPage = Page::HOME;
+static Arduino_DataBus *bus = nullptr;
+static Arduino_GFX *panel = nullptr;
+static Arduino_GFX *canvas = nullptr;
+
+static lv_display_t *lvDisplay = nullptr;
+static lv_indev_t *lvTouch = nullptr;
+static uint16_t *drawBuffer = nullptr;
+
+static JC3248W535_Touch touch;
 
 static bool displayReady = false;
 static bool touchReady = false;
-static bool lastPressed = false;
 
-static uint32_t lastTap = 0;
+static lv_obj_t *networkList = nullptr;
+static lv_obj_t *wifiStatusLabel = nullptr;
+static lv_obj_t *wifiToggleButton = nullptr;
+static lv_obj_t *hotspotStatusLabel = nullptr;
 
-static int appPage = 0;
-static int selectedNetwork = -1;
+static int selectedPage = 0;
 
-static char password[65] = "";
-static int passwordLength = 0;
+static const lv_color_t BG =
+    lv_color_hex(0x0B1020);
 
-// PICO color constants: avoid Arduino_GFX macro conflicts
-static const uint16_t PICO_BG       = 0x1082;
-static const uint16_t PICO_CARD     = 0x2128;
-static const uint16_t PICO_CARD2    = 0x318C;
-static const uint16_t PICO_WHITE    = 0xFFFF;
-static const uint16_t PICO_MUTED    = 0xBDF7;
-static const uint16_t PICO_PURPLE   = 0x9B7F;
-static const uint16_t PICO_GOLD     = 0xFEA0;
-static const uint16_t PICO_GREEN    = 0x47E9;
-static const uint16_t PICO_RED      = 0xF986;
-static const uint16_t PICO_BORDER   = 0x5AEB;
+static const lv_color_t WHITE =
+    lv_color_hex(0xFFFFFF);
 
-static const char* appNames[] = {
-  "AI Assistant",
-  "Browser",
-  "Voice Studio",
-  "3D Models",
-  "Game Center",
-  "Game Creator",
-  "Block World",
-  "Learning Lab",
-  "My Files",
-  "Media Player",
-  "IoT Control",
-  "Security",
-  "History",
-  "Private Files",
-  "Downloads",
-  "Settings"
-};
+static const lv_color_t MUTED =
+    lv_color_hex(0xAAB6D3);
 
-static const char* appDetails[] = {
-  "PICO AI services",
-  "Internet browser",
-  "Voice controls",
-  "3D model viewer",
-  "Game library",
-  "Create your games",
-  "Block game world",
-  "Study and learning",
-  "SD card files",
-  "Video and audio",
-  "Smart device control",
-  "Owner protection",
-  "Conversation history",
-  "Private storage",
-  "Downloaded files",
-  "Device preferences"
-};
+// --------------------------------------------------
+// LVGL TICK
+// --------------------------------------------------
 
-static void present() {
-  if (displayReady && picoPanel) {
-    picoPanel->flush();
-  }
+static uint32_t getTick() {
+    return millis();
 }
 
-static void card(
-    int x, int y, int w, int h,
-    uint16_t color = PICO_CARD
+// --------------------------------------------------
+// DISPLAY FLUSH
+// --------------------------------------------------
+
+static void flushDisplay(
+    lv_display_t *display,
+    const lv_area_t *area,
+    uint8_t *pxMap
 ) {
-  picoPanel->fillRoundRect(x, y, w, h, 12, color);
-  picoPanel->drawRoundRect(x, y, w, h, 12, PICO_BORDER);
-}
-
-static void text(
-    const char* value,
-    int x, int y,
-    uint8_t size = 1,
-    uint16_t color = PICO_WHITE
-) {
-  picoPanel->setTextColor(color);
-  picoPanel->setTextSize(size);
-  picoPanel->setCursor(x, y);
-  picoPanel->print(value);
-}
-
-static void drawTopBar() {
-  card(10, 8, 300, 58);
-
-  picoPanel->fillCircle(278, 36, 19, PICO_PURPLE);
-  picoPanel->drawCircle(278, 36, 22, PICO_GOLD);
-  picoPanel->fillCircle(278, 36, 8, PICO_BG);
-
-  text("PICO", 23, 19, 2);
-  text("Personal Intelligence", 23, 43, 1, PICO_MUTED);
-
-  text(
-    WiFi.status() == WL_CONNECTED ? "ONLINE" : "OFFLINE",
-    208, 15, 1,
-    WiFi.status() == WL_CONNECTED ? PICO_GREEN : PICO_MUTED
-  );
-}
-
-static void drawBottomBar() {
-  card(10, 430, 300, 42);
-
-  text("HOME", 25, 445, 1);
-  text("WI-FI", 115, 445, 1);
-  text("FILES", 205, 445, 1);
-  text("SET", 278, 445, 1);
-}
-
-static void drawHome() {
-  currentPage = Page::HOME;
-
-  picoPanel->fillScreen(PICO_BG);
-  drawTopBar();
-
-  text("Good day!", 18, 80, 2);
-  text("Your personal smart space", 18, 104, 1, PICO_MUTED);
-
-  card(12, 121, 296, 49, PICO_CARD2);
-  picoPanel->fillCircle(37, 145, 12, PICO_GOLD);
-  text("PICO Assistant", 58, 133, 2);
-  text("Ready for your command", 58, 153, 1, PICO_MUTED);
-
-  int start = appPage * 8;
-
-  for (int i = 0; i < 8; i++) {
-    int index = start + i;
-    int x = (i % 2) == 0 ? 12 : 166;
-    int y = 181 + (i / 2) * 57;
-
-    card(x, y, 142, 51);
-
-    picoPanel->fillCircle(
-      x + 17, y + 17, 7,
-      (index % 2) ? PICO_GOLD : PICO_PURPLE
-    );
-
-    text(appNames[index], x + 31, y + 10, 1);
-    text("Open app", x + 31, y + 29, 1, PICO_MUTED);
-  }
-
-  card(110, 410, 100, 16, PICO_CARD2);
-  text(
-    appPage == 0 ? "PAGE 1 / 2" : "PAGE 2 / 2",
-    126, 413, 1, PICO_WHITE
-  );
-
-  drawBottomBar();
-  present();
-}
-
-static void drawWifi() {
-  currentPage = Page::WIFI;
-
-  picoPanel->fillScreen(PICO_BG);
-  drawTopBar();
-
-  text("Wi-Fi Networks", 17, 82, 2);
-  text("Choose a network to connect", 17, 105, 1, PICO_MUTED);
-
-  card(12, 117, 296, 38, PICO_CARD2);
-  text("SCAN NETWORKS", 85, 130, 1, PICO_WHITE);
-
-  int count = WiFiManagerPico::getNetworkCount();
-
-  if (count == 0) {
-    card(12, 164, 296, 70);
-    text("No networks loaded", 25, 184, 1, PICO_MUTED);
-    text("Tap SCAN NETWORKS", 25, 205, 1, PICO_GOLD);
-  }
-
-  if (count > 5) count = 5;
-
-  for (int i = 0; i < count; i++) {
-    int y = 164 + i * 49;
-
-    card(12, y, 296, 43);
-
-    String name = WiFiManagerPico::getNetworkSSID(i);
-
-    text(name.c_str(), 24, y + 7, 1);
-    text(
-      WiFiManagerPico::isNetworkSecure(i) ? "LOCK" : "OPEN",
-      24, y + 25, 1, PICO_MUTED
-    );
-
-    char signal[20];
-
-    snprintf(
-      signal, sizeof(signal), "%d dBm",
-      WiFiManagerPico::getNetworkRSSI(i)
-    );
-
-    text(signal, 238, y + 14, 1, PICO_GOLD);
-  }
-
-  if (WiFi.status() == WL_CONNECTED) {
-    text("Connected:", 18, 414, 1, PICO_GREEN);
-    text(WiFi.SSID().c_str(), 100, 414, 1, PICO_WHITE);
-  }
-
-  drawBottomBar();
-  present();
-}
-
-static void drawPassword() {
-  currentPage = Page::PASSWORD;
-
-  picoPanel->fillScreen(PICO_BG);
-  drawTopBar();
-
-  text("Wi-Fi Password", 17, 80, 2);
-
-  String ssid = WiFiManagerPico::getNetworkSSID(selectedNetwork);
-  text(ssid.c_str(), 18, 106, 1, PICO_GOLD);
-
-  card(12, 125, 296, 43, PICO_CARD2);
-
-  char hidden[65];
-
-  for (int i = 0; i < passwordLength; i++) {
-    hidden[i] = '*';
-  }
-
-  hidden[passwordLength] = '\0';
-
-  text(hidden, 24, 140, 2);
-
-  const char* rows[] = {
-    "1234567890",
-    "qwertyuiop",
-    "asdfghjkl",
-    "zxcvbnm<"
-  };
-
-  for (int r = 0; r < 4; r++) {
-    int len = strlen(rows[r]);
-    int keyWidth = 27;
-    int total = len * keyWidth;
-    int startX = (320 - total) / 2;
-
-    for (int c = 0; c < len; c++) {
-      int x = startX + c * keyWidth;
-      int y = 185 + r * 43;
-
-      card(x, y, 25, 36, PICO_CARD2);
-
-      char key[2] = {rows[r][c], '\0'};
-      text(key, x + 8, y + 11, 1);
-    }
-  }
-
-  card(12, 360, 140, 36, PICO_CARD2);
-  text("SPACE", 58, 373, 1);
-
-  card(166, 360, 142, 36, PICO_GREEN);
-  text("CONNECT", 204, 373, 1, PICO_BG);
-
-  text("Tap keys to enter password", 47, 411, 1, PICO_MUTED);
-
-  drawBottomBar();
-  present();
-}
-
-static void drawApp(int index) {
-  currentPage = Page::APP;
-
-  picoPanel->fillScreen(PICO_BG);
-  drawTopBar();
-
-  text(appNames[index], 18, 86, 2);
-
-  card(12, 117, 296, 200);
-
-  picoPanel->fillCircle(160, 174, 29, PICO_PURPLE);
-  picoPanel->drawCircle(160, 174, 34, PICO_GOLD);
-
-  text("PICO APP", 125, 222, 1, PICO_GOLD);
-  text(appDetails[index], 35, 254, 1, PICO_WHITE);
-
-  text("Module status:", 35, 280, 1, PICO_MUTED);
-  text("Integration pending", 35, 298, 1, PICO_GOLD);
-
-  if (index == 8 || index == 14) {
-    text("SD storage module", 35, 336, 1, PICO_MUTED);
-  }
-
-  if (index == 9) {
-    text("MJPEG-AVI player planned", 35, 336, 1, PICO_MUTED);
-  }
-
-  card(70, 370, 180, 38, PICO_CARD2);
-  text("BACK TO HOME", 112, 383, 1);
-
-  drawBottomBar();
-  present();
-}
-
-static void drawFiles() {
-  currentPage = Page::FILES;
-
-  picoPanel->fillScreen(PICO_BG);
-  drawTopBar();
-
-  text("My Files", 18, 86, 2);
-  text("Storage manager", 18, 110, 1, PICO_MUTED);
-
-  card(12, 130, 296, 65);
-  text("SD CARD", 28, 148, 2);
-  text("Card detection pending", 28, 174, 1, PICO_MUTED);
-
-  card(12, 207, 296, 65);
-  text("VIDEOS", 28, 225, 2);
-  text("Open media player", 28, 251, 1, PICO_MUTED);
-
-  card(12, 284, 296, 65);
-  text("DOWNLOADS", 28, 302, 2);
-  text("Downloaded files", 28, 328, 1, PICO_MUTED);
-
-  text("SD pins must be verified first", 30, 390, 1, PICO_GOLD);
-
-  drawBottomBar();
-  present();
-}
-
-static void drawMedia() {
-  currentPage = Page::MEDIA;
-
-  picoPanel->fillScreen(PICO_BG);
-  drawTopBar();
-
-  text("Media Player", 18, 86, 2);
-
-  card(12, 120, 296, 190);
-
-  picoPanel->fillCircle(160, 205, 38, PICO_PURPLE);
-
-  picoPanel->fillTriangle(
-    150, 185, 150, 225, 181, 205, PICO_WHITE
-  );
-
-  text("SD VIDEO PLAYER", 94, 265, 1, PICO_GOLD);
-
-  card(12, 329, 296, 53, PICO_CARD2);
-  text("MJPEG-AVI support planned", 32, 348, 1);
-  text("SD card setup required", 32, 367, 1, PICO_MUTED);
-
-  drawBottomBar();
-  present();
-}
-
-static void drawSettings() {
-  currentPage = Page::SETTINGS;
-
-  picoPanel->fillScreen(PICO_BG);
-  drawTopBar();
-
-  text("Settings", 18, 86, 2);
-
-  card(12, 120, 296, 60);
-  text("Owner Mode", 28, 137, 2);
-  text("PICO device profile", 28, 160, 1, PICO_MUTED);
-
-  card(12, 193, 296, 60);
-  text("Display", 28, 210, 2);
-  text("320 x 480", 28, 233, 1, PICO_MUTED);
-
-  card(12, 266, 296, 60);
-  text("Wi-Fi", 28, 283, 2);
-
-  text(
-    WiFi.status() == WL_CONNECTED ?
-    "Connected" : "Disconnected",
-    28, 306, 1, PICO_MUTED
-  );
-
-  card(12, 339, 296, 60);
-  text("Touch", 28, 356, 2);
-
-  text(
-    touchReady ? "Initialized" : "Unavailable",
-    28, 379, 1, PICO_MUTED
-  );
-
-  drawBottomBar();
-  present();
-}
-
-static void openApp(int index) {
-  if (index < 0 || index >= 16) return;
-
-  if (index == 8 || index == 14) {
-    drawFiles();
-    return;
-  }
-
-  if (index == 9) {
-    drawMedia();
-    return;
-  }
-
-  if (index == 15) {
-    drawSettings();
-    return;
-  }
-
-  drawApp(index);
-}
-
-static void handlePasswordTap(int x, int y) {
-  if (y >= 185 && y < 357) {
-    int row = (y - 185) / 43;
-
-    const char* rows[] = {
-      "1234567890",
-      "qwertyuiop",
-      "asdfghjkl",
-      "zxcvbnm<"
-    };
-
-    int len = strlen(rows[row]);
-    int keyWidth = 27;
-    int startX = (320 - len * keyWidth) / 2;
-
-    int col = (x - startX) / keyWidth;
-
-    if (col >= 0 && col < len) {
-      char key = rows[row][col];
-
-      if (key == '<') {
-        if (passwordLength > 0) {
-          password[--passwordLength] = '\0';
-        }
-      } else if (passwordLength < 63) {
-        password[passwordLength++] = key;
-        password[passwordLength] = '\0';
-      }
-    }
-
-    drawPassword();
-    return;
-  }
-
-  if (y >= 360 && y < 396) {
-    if (x < 160) {
-      if (passwordLength < 63) {
-        password[passwordLength++] = ' ';
-        password[passwordLength] = '\0';
-      }
-    } else {
-      String ssid = WiFiManagerPico::getNetworkSSID(
-        selectedNetwork
-      );
-
-      if (selectedNetwork >= 0 && ssid.length() > 0) {
-        WiFiManagerPico::connect(
-          ssid.c_str(),
-          password
+    if (canvas != nullptr) {
+        int32_t width = area->x2 - area->x1 + 1;
+        int32_t height = area->y2 - area->y1 + 1;
+
+        canvas->draw16bitRGBBitmap(
+            area->x1,
+            area->y1,
+            (uint16_t *)pxMap,
+            width,
+            height
         );
 
-        currentPage = Page::WIFI;
-        drawWifi();
-      }
+        canvas->flush();
     }
-  }
+
+    lv_display_flush_ready(display);
 }
 
-static void handleTap(int x, int y) {
+// --------------------------------------------------
+// TOUCH INPUT
+// --------------------------------------------------
 
-  if (y >= 430) {
-    if (x < 95) {
-      appPage = 0;
-      drawHome();
-    } else if (x < 185) {
-      drawWifi();
-    } else if (x < 265) {
-      drawFiles();
+static void touchReadCallback(
+    lv_indev_t *indev,
+    lv_indev_data_t *data
+) {
+    (void)indev;
+
+    if (!touchReady) {
+        data->state = LV_INDEV_STATE_RELEASED;
+        return;
+    }
+
+    TouchPoint point;
+
+    if (touch.read(point) && point.touched) {
+        data->point.x = point.x;
+        data->point.y = point.y;
+        data->state = LV_INDEV_STATE_PRESSED;
     } else {
-      drawSettings();
+        data->state = LV_INDEV_STATE_RELEASED;
     }
-    return;
-  }
+}
 
-  if (currentPage == Page::PASSWORD) {
-    handlePasswordTap(x, y);
-    return;
-  }
+// --------------------------------------------------
+// COMMON UI HELPERS
+// --------------------------------------------------
 
-  if (currentPage == Page::HOME) {
+static void styleScreen(lv_obj_t *screen) {
+    lv_obj_set_style_bg_color(screen, BG, 0);
+    lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(screen, 0, 0);
+}
 
-    if (y >= 181 && y < 395) {
-      int row = (y - 181) / 57;
-      int col = x < 160 ? 0 : 1;
-      int index = appPage * 8 + row * 2 + col;
+static void styleGlassCard(lv_obj_t *obj) {
+    lv_obj_set_style_radius(obj, 20, 0);
 
-      openApp(index);
-      return;
+    lv_obj_set_style_bg_color(
+        obj,
+        lv_color_hex(0x202D49),
+        0
+    );
+
+    lv_obj_set_style_bg_grad_color(
+        obj,
+        lv_color_hex(0x34375F),
+        0
+    );
+
+    lv_obj_set_style_bg_grad_dir(
+        obj,
+        LV_GRAD_DIR_VER,
+        0
+    );
+
+    lv_obj_set_style_bg_opa(
+        obj,
+        LV_OPA_COVER,
+        0
+    );
+
+    lv_obj_set_style_border_width(obj, 1, 0);
+
+    lv_obj_set_style_border_color(
+        obj,
+        lv_color_hex(0x58658C),
+        0
+    );
+
+    lv_obj_set_style_shadow_width(obj, 12, 0);
+
+    lv_obj_set_style_shadow_color(
+        obj,
+        lv_color_hex(0x090D1A),
+        0
+    );
+
+    lv_obj_set_style_shadow_opa(
+        obj,
+        LV_OPA_40,
+        0
+    );
+}
+
+static void styleButton(
+    lv_obj_t *button,
+    lv_color_t color1,
+    lv_color_t color2
+) {
+    lv_obj_set_style_radius(button, 16, 0);
+
+    lv_obj_set_style_bg_color(
+        button,
+        color1,
+        0
+    );
+
+    lv_obj_set_style_bg_grad_color(
+        button,
+        color2,
+        0
+    );
+
+    lv_obj_set_style_bg_grad_dir(
+        button,
+        LV_GRAD_DIR_VER,
+        0
+    );
+
+    lv_obj_set_style_bg_opa(
+        button,
+        LV_OPA_COVER,
+        0
+    );
+
+    lv_obj_set_style_border_width(button, 0, 0);
+}
+
+static lv_obj_t *makeLabel(
+    lv_obj_t *parent,
+    const char *text,
+    const lv_font_t *font,
+    lv_color_t color
+) {
+    lv_obj_t *label = lv_label_create(parent);
+
+    lv_label_set_text(label, text);
+
+    lv_obj_set_style_text_font(
+        label,
+        font,
+        0
+    );
+
+    lv_obj_set_style_text_color(
+        label,
+        color,
+        0
+    );
+
+    return label;
+}
+
+static lv_obj_t *makeButton(
+    lv_obj_t *parent,
+    const char *text,
+    int width,
+    int height,
+    lv_color_t color1,
+    lv_color_t color2
+) {
+    lv_obj_t *button = lv_button_create(parent);
+
+    lv_obj_set_size(
+        button,
+        width,
+        height
+    );
+
+    styleButton(button, color1, color2);
+
+    lv_obj_t *label = lv_label_create(button);
+
+    lv_label_set_text(label, text);
+
+    lv_obj_set_style_text_font(
+        label,
+        &lv_font_montserrat_14,
+        0
+    );
+
+    lv_obj_set_style_text_color(
+        label,
+        WHITE,
+        0
+    );
+
+    lv_obj_center(label);
+
+    return button;
+}
+
+// --------------------------------------------------
+// PAGE NAVIGATION
+// --------------------------------------------------
+
+static void showHome();
+static void showWiFi();
+
+static void homeButtonEvent(lv_event_t *event) {
+    if (lv_event_get_code(event) == LV_EVENT_CLICKED) {
+        showHome();
+    }
+}
+
+static void wifiPageEvent(lv_event_t *event) {
+    if (lv_event_get_code(event) == LV_EVENT_CLICKED) {
+        showWiFi();
+    }
+}
+
+// --------------------------------------------------
+// HOME SCREEN
+// --------------------------------------------------
+
+static void showHome() {
+    selectedPage = 0;
+
+    lv_obj_t *screen = lv_screen_active();
+    lv_obj_clean(screen);
+
+    styleScreen(screen);
+
+    // Top header
+    lv_obj_t *header = lv_obj_create(screen);
+
+    lv_obj_remove_style_all(header);
+    lv_obj_set_size(header, 280, 58);
+    lv_obj_align(header, LV_ALIGN_TOP_MID, 0, 14);
+
+    makeLabel(
+        header,
+        "PICO",
+        &lv_font_montserrat_20,
+        WHITE
+    );
+
+    // PICO Core
+    lv_obj_t *core = lv_obj_create(header);
+
+    lv_obj_set_size(core, 48, 48);
+    lv_obj_align(core, LV_ALIGN_RIGHT_MID, 0, 0);
+
+    lv_obj_set_style_radius(
+        core,
+        LV_RADIUS_CIRCLE,
+        0
+    );
+
+    lv_obj_set_style_bg_color(
+        core,
+        lv_color_hex(0x713CFF),
+        0
+    );
+
+    lv_obj_set_style_bg_grad_color(
+        core,
+        lv_color_hex(0x16C9FF),
+        0
+    );
+
+    lv_obj_set_style_bg_grad_dir(
+        core,
+        LV_GRAD_DIR_VER,
+        0
+    );
+
+    lv_obj_set_style_bg_opa(
+        core,
+        LV_OPA_COVER,
+        0
+    );
+
+    lv_obj_set_style_border_width(core, 2, 0);
+
+    lv_obj_set_style_border_color(
+        core,
+        lv_color_hex(0xA6DFFF),
+        0
+    );
+
+    lv_obj_t *coreText = lv_label_create(core);
+
+    lv_label_set_text(coreText, "P");
+
+    lv_obj_set_style_text_color(
+        coreText,
+        WHITE,
+        0
+    );
+
+    lv_obj_set_style_text_font(
+        coreText,
+        &lv_font_montserrat_20,
+        0
+    );
+
+    lv_obj_center(coreText);
+
+    // Greeting
+    lv_obj_t *greeting = lv_obj_create(screen);
+
+    lv_obj_set_size(greeting, 280, 76);
+    lv_obj_align(greeting, LV_ALIGN_TOP_MID, 0, 82);
+
+    styleGlassCard(greeting);
+
+    lv_obj_t *hello = makeLabel(
+        greeting,
+        "Hello! Welcome to PICO",
+        &lv_font_montserrat_16,
+        WHITE
+    );
+
+    lv_obj_align(
+        hello,
+        LV_ALIGN_TOP_LEFT,
+        10,
+        10
+    );
+
+    lv_obj_t *subtitle = makeLabel(
+        greeting,
+        "Your Personal AI Assistant",
+        &lv_font_montserrat_14,
+        MUTED
+    );
+
+    lv_obj_align(
+        subtitle,
+        LV_ALIGN_BOTTOM_LEFT,
+        10,
+        -10
+    );
+
+    // App cards
+    const char *names[4] = {
+        "AI ASSISTANT",
+        "BROWSER",
+        "3D MODELS",
+        "GAMES"
+    };
+
+    const char *symbols[4] = {
+        "AI",
+        "WEB",
+        "3D",
+        "PLAY"
+    };
+
+    lv_color_t colors1[4] = {
+        lv_color_hex(0x713CFF),
+        lv_color_hex(0x087FEA),
+        lv_color_hex(0x009E9A),
+        lv_color_hex(0xD94D9C)
+    };
+
+    lv_color_t colors2[4] = {
+        lv_color_hex(0xB13DFF),
+        lv_color_hex(0x24B8FF),
+        lv_color_hex(0x20D6B5),
+        lv_color_hex(0xFF8A65)
+    };
+
+    for (int i = 0; i < 4; i++) {
+        int x = (i % 2 == 0) ? 18 : 166;
+        int y = (i < 2) ? 180 : 290;
+
+        lv_obj_t *card = lv_obj_create(screen);
+
+        lv_obj_set_size(card, 136, 94);
+        lv_obj_set_pos(card, x, y);
+
+        styleGlassCard(card);
+
+        lv_obj_t *icon = lv_obj_create(card);
+
+        lv_obj_set_size(icon, 42, 42);
+        lv_obj_align(
+            icon,
+            LV_ALIGN_TOP_LEFT,
+            8,
+            8
+        );
+
+        lv_obj_set_style_radius(
+            icon,
+            13,
+            0
+        );
+
+        lv_obj_set_style_bg_color(
+            icon,
+            colors1[i],
+            0
+        );
+
+        lv_obj_set_style_bg_grad_color(
+            icon,
+            colors2[i],
+            0
+        );
+
+        lv_obj_set_style_bg_grad_dir(
+            icon,
+            LV_GRAD_DIR_VER,
+            0
+        );
+
+        lv_obj_set_style_bg_opa(
+            icon,
+            LV_OPA_COVER,
+            0
+        );
+
+        lv_obj_t *symbol = lv_label_create(icon);
+
+        lv_label_set_text(symbol, symbols[i]);
+
+        lv_obj_set_style_text_color(
+            symbol,
+            WHITE,
+            0
+        );
+
+        lv_obj_set_style_text_font(
+            symbol,
+            &lv_font_montserrat_14,
+            0
+        );
+
+        lv_obj_center(symbol);
+
+        lv_obj_t *name = makeLabel(
+            card,
+            names[i],
+            &lv_font_montserrat_14,
+            WHITE
+        );
+
+        lv_obj_align(
+            name,
+            LV_ALIGN_BOTTOM_LEFT,
+            8,
+            -9
+        );
     }
 
-    if (y >= 395 && y < 427) {
-      appPage = appPage == 0 ? 1 : 0;
-      drawHome();
-      return;
+    // Wi-Fi button
+    lv_obj_t *wifiButton = makeButton(
+        screen,
+        "Wi-Fi Settings",
+        280,
+        44,
+        lv_color_hex(0x087FEA),
+        lv_color_hex(0x713CFF)
+    );
+
+    lv_obj_align(
+        wifiButton,
+        LV_ALIGN_BOTTOM_MID,
+        0,
+        -18
+    );
+
+    lv_obj_add_event_cb(
+        wifiButton,
+        wifiPageEvent,
+        LV_EVENT_CLICKED,
+        nullptr
+    );
+}
+
+// --------------------------------------------------
+// WIFI NETWORK LIST
+// --------------------------------------------------
+
+static void updateNetworkList() {
+    if (networkList == nullptr) {
+        return;
     }
 
-    if (y >= 121 && y < 170) {
-      drawApp(0);
-    }
+    lv_obj_clean(networkList);
 
-    return;
-  }
-
-  if (currentPage == Page::WIFI) {
-    if (y >= 117 && y < 155) {
-      WiFiManagerPico::scan();
-      drawWifi();
-      return;
+    if (!WiFiManagerPico::isEnabled()) {
+        makeLabel(
+            networkList,
+            "Wi-Fi is turned OFF",
+            &lv_font_montserrat_14,
+            MUTED
+        );
+        return;
     }
 
     int count = WiFiManagerPico::getNetworkCount();
-    if (count > 5) count = 5;
 
-    for (int i = 0; i < count; i++) {
-      int itemY = 164 + i * 49;
+    if (count <= 0) {
+        makeLabel(
+            networkList,
+            "No networks found. Press Scan.",
+            &lv_font_montserrat_14,
+            MUTED
+        );
+        return;
+    }
 
-      if (y >= itemY && y < itemY + 43) {
-        selectedNetwork = i;
-        passwordLength = 0;
-        password[0] = '\0';
-
-        if (WiFiManagerPico::isNetworkSecure(i)) {
-          drawPassword();
-        } else {
-          String ssid =
+    for (int i = 0; i < count && i < 8; i++) {
+        String ssid =
             WiFiManagerPico::getNetworkSSID(i);
 
-          WiFiManagerPico::connect(
-            ssid.c_str(), ""
-          );
+        int rssi =
+            WiFiManagerPico::getNetworkRSSI(i);
 
-          drawWifi();
-        }
+        int quality =
+            WiFiSignalTools::getQuality(rssi);
 
-        return;
-      }
+        const char *qualityText =
+            WiFiSignalTools::getQualityText(rssi);
+
+        lv_obj_t *row = lv_obj_create(networkList);
+
+        lv_obj_set_size(row, 250, 58);
+
+        lv_obj_set_style_radius(row, 12, 0);
+
+        lv_obj_set_style_bg_color(
+            row,
+            lv_color_hex(0x263550),
+            0
+        );
+
+        lv_obj_set_style_bg_opa(
+            row,
+            LV_OPA_COVER,
+            0
+        );
+
+        lv_obj_set_style_border_width(row, 0, 0);
+
+        lv_obj_t *name = lv_label_create(row);
+
+        lv_label_set_text(name, ssid.c_str());
+
+        lv_obj_set_style_text_color(
+            name,
+            WHITE,
+            0
+        );
+
+        lv_obj_set_style_text_font(
+            name,
+            &lv_font_montserrat_14,
+            0
+        );
+
+        lv_obj_align(
+            name,
+            LV_ALIGN_TOP_LEFT,
+            5,
+            2
+        );
+
+        char info[60];
+
+        snprintf(
+            info,
+            sizeof(info),
+            "%d dBm  |  %d%%  |  %s",
+            rssi,
+            quality,
+            qualityText
+        );
+
+        lv_obj_t *details = lv_label_create(row);
+
+        lv_label_set_text(details, info);
+
+        lv_obj_set_style_text_color(
+            details,
+            lv_color_hex(0x9DBBFF),
+            0
+        );
+
+        lv_obj_set_style_text_font(
+            details,
+            &lv_font_montserrat_14,
+            0
+        );
+
+        lv_obj_align(
+            details,
+            LV_ALIGN_BOTTOM_LEFT,
+            5,
+            -2
+        );
     }
-
-    return;
-  }
-
-  if (currentPage == Page::APP) {
-    if (y >= 370 && y < 410) {
-      drawHome();
-    }
-    return;
-  }
-
-  if (currentPage == Page::FILES) {
-    if (y >= 207 && y < 272) {
-      drawMedia();
-    }
-    return;
-  }
-
-  if (currentPage == Page::MEDIA) {
-    return;
-  }
 }
+
+// --------------------------------------------------
+// WIFI ACTIONS
+// --------------------------------------------------
+
+static void updateWiFiStatus() {
+    if (wifiStatusLabel == nullptr) {
+        return;
+    }
+
+    if (!WiFiManagerPico::isEnabled()) {
+        lv_label_set_text(
+            wifiStatusLabel,
+            "Wi-Fi: OFF"
+        );
+        return;
+    }
+
+    if (WiFiManagerPico::isConnected()) {
+        String ssid = WiFiManagerPico::getSSID();
+        String ip = WiFiManagerPico::getIP();
+
+        char status[100];
+
+        snprintf(
+            status,
+            sizeof(status),
+            "Connected: %s\nIP: %s",
+            ssid.c_str(),
+            ip.c_str()
+        );
+
+        lv_label_set_text(
+            wifiStatusLabel,
+            status
+        );
+    } else {
+        lv_label_set_text(
+            wifiStatusLabel,
+            "Wi-Fi: ON | Not connected"
+        );
+    }
+}
+
+static void wifiToggleEvent(lv_event_t *event) {
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
+
+    bool enabled = WiFiManagerPico::isEnabled();
+
+    WiFiManagerPico::setEnabled(!enabled);
+
+    updateWiFiStatus();
+    updateNetworkList();
+}
+
+static void scanEvent(lv_event_t *event) {
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
+
+    if (!WiFiManagerPico::isEnabled()) {
+        return;
+    }
+
+    lv_label_set_text(
+        wifiStatusLabel,
+        "Scanning networks..."
+    );
+
+    lv_refr_now(lvDisplay);
+
+    WiFiManagerPico::scan();
+
+    updateNetworkList();
+    updateWiFiStatus();
+}
+
+static void disconnectEvent(lv_event_t *event) {
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
+
+    WiFiManagerPico::disconnect();
+
+    updateWiFiStatus();
+}
+
+// --------------------------------------------------
+// WIFI SCREEN
+// --------------------------------------------------
+
+static void showWiFi() {
+    selectedPage = 1;
+
+    lv_obj_t *screen = lv_screen_active();
+
+    lv_obj_clean(screen);
+    styleScreen(screen);
+
+    // Header
+    lv_obj_t *title = makeLabel(
+        screen,
+        "Wi-Fi Manager",
+        &lv_font_montserrat_20,
+        WHITE
+    );
+
+    lv_obj_align(
+        title,
+        LV_ALIGN_TOP_LEFT,
+        18,
+        18
+    );
+
+    // Back button
+    lv_obj_t *back = makeButton(
+        screen,
+        "< BACK",
+        80,
+        34,
+        lv_color_hex(0x34415E),
+        lv_color_hex(0x52658A)
+    );
+
+    lv_obj_align(
+        back,
+        LV_ALIGN_TOP_RIGHT,
+        -18,
+        15
+    );
+
+    lv_obj_add_event_cb(
+        back,
+        homeButtonEvent,
+        LV_EVENT_CLICKED,
+        nullptr
+    );
+
+    // Wi-Fi status card
+    lv_obj_t *statusCard = lv_obj_create(screen);
+
+    lv_obj_set_size(statusCard, 284, 94);
+
+    lv_obj_align(
+        statusCard,
+        LV_ALIGN_TOP_MID,
+        0,
+        65
+    );
+
+    styleGlassCard(statusCard);
+
+    wifiStatusLabel = lv_label_create(statusCard);
+
+    lv_obj_set_style_text_color(
+        wifiStatusLabel,
+        WHITE,
+        0
+    );
+
+    lv_obj_set_style_text_font(
+        wifiStatusLabel,
+        &lv_font_montserrat_14,
+        0
+    );
+
+    lv_obj_align(
+        wifiStatusLabel,
+        LV_ALIGN_TOP_LEFT,
+        10,
+        8
+    );
+
+    // Wi-Fi ON/OFF
+    wifiToggleButton = makeButton(
+        screen,
+        "Wi-Fi ON / OFF",
+        135,
+        40,
+        lv_color_hex(0x087FEA),
+        lv_color_hex(0x18B8DB)
+    );
+
+    lv_obj_align(
+        wifiToggleButton,
+        LV_ALIGN_TOP_LEFT,
+        18,
+        170
+    );
+
+    lv_obj_add_event_cb(
+        wifiToggleButton,
+        wifiToggleEvent,
+        LV_EVENT_CLICKED,
+        nullptr
+    );
+
+    // Scan
+    lv_obj_t *scanButton = makeButton(
+        screen,
+        "SCAN",
+        125,
+        40,
+        lv_color_hex(0x713CFF),
+        lv_color_hex(0xA33DFF)
+    );
+
+    lv_obj_align(
+        scanButton,
+        LV_ALIGN_TOP_RIGHT,
+        -18,
+        170
+    );
+
+    lv_obj_add_event_cb(
+        scanButton,
+        scanEvent,
+        LV_EVENT_CLICKED,
+        nullptr
+    );
+
+    // Network heading
+    lv_obj_t *networkTitle = makeLabel(
+        screen,
+        "Available Networks",
+        &lv_font_montserrat_16,
+        WHITE
+    );
+
+    lv_obj_align(
+        networkTitle,
+        LV_ALIGN_TOP_LEFT,
+        20,
+        220
+    );
+
+    // Network list
+    networkList = lv_obj_create(screen);
+
+    lv_obj_set_size(
+        networkList,
+        280,
+        155
+    );
+
+    lv_obj_align(
+        networkList,
+        LV_ALIGN_TOP_MID,
+        0,
+        250
+    );
+
+    lv_obj_set_style_bg_opa(
+        networkList,
+        LV_OPA_TRANSP,
+        0
+    );
+
+    lv_obj_set_style_border_width(
+        networkList,
+        0,
+        0
+    );
+
+    lv_obj_set_style_pad_all(
+        networkList,
+        2,
+        0
+    );
+
+    lv_obj_set_flex_flow(
+        networkList,
+        LV_FLEX_FLOW_COLUMN
+    );
+
+    lv_obj_set_flex_align(
+        networkList,
+        LV_FLEX_ALIGN_START,
+        LV_FLEX_ALIGN_CENTER,
+        LV_FLEX_ALIGN_START
+    );
+
+    lv_obj_set_scrollbar_mode(
+        networkList,
+        LV_SCROLLBAR_MODE_AUTO
+    );
+
+    // Disconnect button
+    lv_obj_t *disconnectButton = makeButton(
+        screen,
+        "Disconnect",
+        130,
+        34,
+        lv_color_hex(0xB83252),
+        lv_color_hex(0xE45A70)
+    );
+
+    lv_obj_align(
+        disconnectButton,
+        LV_ALIGN_BOTTOM_MID,
+        0,
+        -8
+    );
+
+    lv_obj_add_event_cb(
+        disconnectButton,
+        disconnectEvent,
+        LV_EVENT_CLICKED,
+        nullptr
+    );
+
+    updateWiFiStatus();
+    updateNetworkList();
+}
+
+// --------------------------------------------------
+// PUBLIC API
+// --------------------------------------------------
 
 void begin() {
-  Serial.println("[UI] Starting PICO Owner UI...");
+    Serial.println("[PICO] Starting display...");
 
-  pinMode(PICO_BL, OUTPUT);
-  digitalWrite(PICO_BL, HIGH);
-
-  if (psramFound()) {
-    Serial.printf(
-      "[UI] PSRAM: %u bytes\n",
-      (unsigned int)ESP.getPsramSize()
+    bus = new Arduino_ESP32QSPI(
+        45, 47, 21, 48, 40, 39
     );
-  } else {
-    Serial.println("[UI] PSRAM not detected.");
-  }
 
-  displayReady = picoPanel->begin();
+    panel = new Arduino_AXS15231B(
+        bus,
+        GFX_NOT_DEFINED,
+        0,
+        false,
+        SCREEN_W,
+        SCREEN_H
+    );
 
-  if (!displayReady) {
-    Serial.println("[UI] Display initialization failed.");
-    return;
-  }
+    canvas = new Arduino_Canvas(
+        SCREEN_W,
+        SCREEN_H,
+        panel,
+        0,
+        0,
+        0
+    );
 
-  Serial.println("[UI] Display initialized.");
+    if (!canvas->begin()) {
+        Serial.println("[PICO] Display initialization failed!");
+        return;
+    }
 
-  picoPanel->fillScreen(PICO_BG);
-  present();
+    canvas->fillScreen(BLACK);
+    canvas->flush();
 
-  Serial.println("[TOUCH] Initializing...");
-  touchReady = picoTouch.begin();
+    Serial.println("[PICO] Display initialized.");
 
-  Serial.println(
-    touchReady
-      ? "[TOUCH] Touch initialized."
-      : "[TOUCH] Touch initialization failed."
-  );
+    lv_init();
+    lv_tick_set_cb(getTick);
 
-  drawHome();
-}
+    size_t bufferBytes =
+        SCREEN_W * BUFFER_LINES * sizeof(uint16_t);
 
-void update() {
-  if (!displayReady || !touchReady) {
-    return;
-  }
+    drawBuffer = (uint16_t *)heap_caps_malloc(
+        bufferBytes,
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT
+    );
 
-  TouchPoint point;
+    if (drawBuffer == nullptr) {
+        drawBuffer = (uint16_t *)malloc(bufferBytes);
+    }
 
-  bool pressed =
-    picoTouch.read(point) && point.touched;
+    if (drawBuffer == nullptr) {
+        Serial.println("[PICO] LVGL buffer allocation failed!");
+        return;
+    }
 
-  uint32_t now = millis();
+    lvDisplay = lv_display_create(
+        SCREEN_W,
+        SCREEN_H
+    );
 
-  if (
-    pressed &&
-    !lastPressed &&
-    now - lastTap > 220
-  ) {
-    lastTap = now;
-    handleTap(point.x, point.y);
-  }
+    if (lvDisplay == nullptr) {
+        Serial.println("[PICO] LVGL display creation failed!");
+        return;
+    }
 
-  lastPressed = pressed;
-}
-
-void setMode(Mode mode) {
-  currentMode = mode;
-
-  if (currentMode == Mode::OWNER && displayReady) {
-    drawHome();
-  }
-}
-
-Mode getMode() {
-  return currentMode;
-}
-
-}
+    lv
