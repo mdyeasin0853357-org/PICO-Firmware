@@ -9,18 +9,28 @@
 
 #define PICO_BL 1
 
-// Display configuration
+// QSPI Display
 static Arduino_DataBus *picoBus = new Arduino_ESP32QSPI(
     45, 47, 21, 48, 40, 39
 );
 
-static Arduino_GFX *picoPanel = new Arduino_AXS15231B(
+static Arduino_GFX *picoPanelOutput = new Arduino_AXS15231B(
     picoBus,
     GFX_NOT_DEFINED,
     0,
     false,
     320,
     480
+);
+
+// Canvas framebuffer
+static Arduino_Canvas *picoPanel = new Arduino_Canvas(
+    320,
+    480,
+    picoPanelOutput,
+    0,
+    0,
+    0
 );
 
 static JC3248W535_Touch picoTouch;
@@ -37,17 +47,21 @@ namespace PicoUI {
 
   static uint32_t lastTap = 0;
 
-  // Custom colors
-  static const uint16_t BG        = 0x1082;
-  static const uint16_t PANEL     = 0x2126;
-  static const uint16_t PANEL2    = 0x294A;
+  static const uint16_t BG = 0x1082;
+  static const uint16_t PANEL = 0x2126;
+  static const uint16_t PANEL2 = 0x294A;
   static const uint16_t PICO_WHITE = 0xFFFF;
-  static const uint16_t MUTED     = 0xBDF7;
-  static const uint16_t ACCENT    = 0x7DDF;
-  static const uint16_t ACCENT2   = 0x5D9F;
-  static const uint16_t OUTLINE   = 0x4A69;
+  static const uint16_t MUTED = 0xBDF7;
+  static const uint16_t ACCENT = 0x7DDF;
+  static const uint16_t ACCENT2 = 0x5D9F;
+  static const uint16_t OUTLINE = 0x4A69;
 
-  // Rounded card
+  static void present() {
+    if (displayReady && picoPanel) {
+      picoPanel->flush();
+    }
+  }
+
   static void roundedCard(
       int x, int y, int w, int h,
       uint16_t fill,
@@ -57,7 +71,6 @@ namespace PicoUI {
     picoPanel->drawRoundRect(x, y, w, h, 16, outline);
   }
 
-  // Text helper
   static void label(
       const char *s,
       int x,
@@ -71,9 +84,7 @@ namespace PicoUI {
     picoPanel->print(s);
   }
 
-  // Top bar
   static void drawTopBar() {
-
     roundedCard(12, 10, 296, 58, PANEL);
 
     picoPanel->fillCircle(281, 39, 17, ACCENT);
@@ -85,9 +96,7 @@ namespace PicoUI {
     label("OWNER", 213, 25, 1, ACCENT);
   }
 
-  // Bottom navigation
   static void drawBottomBar() {
-
     roundedCard(12, 420, 296, 48, PANEL);
 
     picoPanel->drawFastVLine(110, 429, 30, OUTLINE);
@@ -98,16 +107,13 @@ namespace PicoUI {
     label("POWER", 236, 438, 1);
   }
 
-  // Application card
   static void drawAppCard(
-      int x,
-      int y,
+      int x, int y,
       const char *title,
       const char *sub,
       uint16_t accent,
       int symbol
   ) {
-
     roundedCard(x, y, 140, 88, PANEL);
 
     picoPanel->fillRoundRect(
@@ -145,14 +151,11 @@ namespace PicoUI {
     label(sub, x + 12, y + 73, 1, MUTED);
   }
 
-  // Owner home screen
   static void drawHome() {
-
     wifiPage = false;
     settingsPage = false;
 
     picoPanel->fillScreen(BG);
-
     drawTopBar();
 
     label("Good day", 20, 88, 2);
@@ -166,49 +169,20 @@ namespace PicoUI {
     label("PICO Assistant", 69, 148, 2);
     label("Tap to open assistant", 69, 171, 1, MUTED);
 
-    drawAppCard(
-        12, 207,
-        "BROWSER",
-        "Web access",
-        ACCENT,
-        2
-    );
-
-    drawAppCard(
-        168, 207,
-        "3D MODELS",
-        "Model library",
-        ACCENT2,
-        3
-    );
-
-    drawAppCard(
-        12, 307,
-        "GAMES",
-        "Your games",
-        0x6B4D,
-        1
-    );
-
-    drawAppCard(
-        168, 307,
-        "MY FILES",
-        "Storage",
-        0x4D75,
-        2
-    );
+    drawAppCard(12, 207, "BROWSER", "Web access", ACCENT, 2);
+    drawAppCard(168, 207, "3D MODELS", "Model library", ACCENT2, 3);
+    drawAppCard(12, 307, "GAMES", "Your games", 0x6B4D, 1);
+    drawAppCard(168, 307, "MY FILES", "Storage", 0x4D75, 2);
 
     drawBottomBar();
+    present();
   }
 
-  // Wi-Fi screen
   static void drawWifiPage() {
-
     wifiPage = true;
     settingsPage = false;
 
     picoPanel->fillScreen(BG);
-
     drawTopBar();
 
     label("Wi-Fi", 20, 91, 2);
@@ -217,62 +191,41 @@ namespace PicoUI {
     roundedCard(12, 135, 296, 78, PANEL);
 
     if (WiFi.status() == WL_CONNECTED) {
-
       label("CONNECTED", 27, 151, 1, ACCENT);
       label(WiFi.SSID().c_str(), 27, 173, 2);
-      label(
-          WiFi.localIP().toString().c_str(),
-          27, 195, 1, MUTED
-      );
-
+      label(WiFi.localIP().toString().c_str(), 27, 195, 1, MUTED);
     } else {
-
       label("NOT CONNECTED", 27, 157, 2);
-      label(
-          "Connect from Wi-Fi manager",
-          27, 187, 1, MUTED
-      );
+      label("Connect from Wi-Fi manager", 27, 187, 1, MUTED);
     }
 
     roundedCard(12, 229, 296, 64, PANEL);
-
     label("SCAN NETWORKS", 28, 253, 2);
-    label(
-        "Available through Serial for now",
-        28, 276, 1, MUTED
-    );
+    label("Available through Serial for now", 28, 276, 1, MUTED);
 
     roundedCard(12, 307, 296, 64, PANEL);
-
     label("HOTSPOT", 28, 331, 2);
-    label(
-        "PICO hotspot control - next phase",
-        28, 354, 1, MUTED
-    );
+    label("PICO hotspot control - next phase", 28, 354, 1, MUTED);
 
     drawBottomBar();
+    present();
   }
 
-  // Settings screen
   static void drawSettingsPage() {
-
     wifiPage = false;
     settingsPage = true;
 
     picoPanel->fillScreen(BG);
-
     drawTopBar();
 
     label("Settings", 20, 91, 2);
     label("Device information", 20, 115, 1, MUTED);
 
     roundedCard(12, 139, 296, 64, PANEL);
-
     label("PICO Owner Mode", 28, 162, 2);
     label("320 x 480 display", 28, 185, 1, MUTED);
 
     roundedCard(12, 217, 296, 64, PANEL);
-
     label("Touch interface", 28, 240, 2);
 
     label(
@@ -281,7 +234,6 @@ namespace PicoUI {
     );
 
     roundedCard(12, 295, 296, 64, PANEL);
-
     label("Wi-Fi", 28, 318, 2);
 
     label(
@@ -292,119 +244,91 @@ namespace PicoUI {
     );
 
     drawBottomBar();
+    present();
   }
 
-  // Temporary app screen
   static void drawAppPlaceholder(
       const char *name,
       const char *detail
   ) {
-
     picoPanel->fillScreen(BG);
-
     drawTopBar();
 
     label(name, 20, 104, 2);
 
     roundedCard(12, 133, 296, 190, PANEL);
 
-    label(
-        "Coming in the next module",
-        29, 185, 1, ACCENT
-    );
-
+    label("Coming in the next module", 29, 185, 1, ACCENT);
     label(detail, 29, 213, 1, MUTED);
-
-    label(
-        "The home screen and navigation",
-        29, 250, 1, MUTED
-    );
-
-    label(
-        "are ready for expansion.",
-        29, 270, 1, MUTED
-    );
+    label("The home screen and navigation", 29, 250, 1, MUTED);
+    label("are ready for expansion.", 29, 270, 1, MUTED);
 
     drawBottomBar();
+    present();
   }
 
-  // Touch navigation
   static void handleTap(int x, int y) {
-
     if (y >= 420) {
-
       if (x < 110) {
         drawSettingsPage();
-      }
-      else if (x < 210) {
+      } else if (x < 210) {
         drawWifiPage();
-      }
-      else {
+      } else {
         drawHome();
       }
-
       return;
     }
 
     if (wifiPage || settingsPage) {
-
       if (y < 75 && x > 235) {
         drawHome();
       }
-
       return;
     }
 
     if (y >= 132 && y < 198) {
-
       drawAppPlaceholder(
           "PICO Assistant",
           "Voice and AI services are a separate module."
       );
-
-    }
-    else if (y >= 207 && y < 295) {
-
+    } else if (y >= 207 && y < 295) {
       if (x < 160) {
-
         drawAppPlaceholder(
             "Browser",
             "Online browser integration is not included yet."
         );
-
       } else {
-
         drawAppPlaceholder(
             "3D Models",
             "3D model viewer is a separate module."
         );
       }
-
-    }
-    else if (y >= 307 && y < 395) {
-
+    } else if (y >= 307 && y < 395) {
       if (x < 160) {
-
         drawAppPlaceholder(
             "Games",
             "Game launcher is a separate module."
         );
-
       } else {
-
         drawAppPlaceholder(
             "My Files",
             "SD card pin mapping must be verified first."
         );
       }
-
     }
   }
 
-  // Initialize PICO UI
   void begin() {
+    Serial.println("[UI] Initializing AXS15231B Canvas display...");
 
-    Serial.println("[UI] Initializing display...");
+    if (psramFound()) {
+      Serial.printf(
+          "[UI] PSRAM found: %u bytes\n",
+          (unsigned int)ESP.getPsramSize()
+      );
+    } else {
+      Serial.println("[UI] WARNING: PSRAM not detected.");
+    }
 
     pinMode(PICO_BL, OUTPUT);
     digitalWrite(PICO_BL, HIGH);
@@ -412,64 +336,39 @@ namespace PicoUI {
     displayReady = picoPanel->begin();
 
     if (displayReady) {
-
+      Serial.println("[UI] Canvas display initialized.");
       picoPanel->fillScreen(BG);
-
-      Serial.println(
-          "[UI] Display initialized successfully."
-      );
-
+      present();
     } else {
-
-      Serial.println(
-          "[UI] Display initialization failed."
-      );
+      Serial.println("[UI] Canvas display initialization failed.");
     }
 
     Serial.println("[TOUCH] Initializing...");
-
     touchReady = picoTouch.begin();
 
-    if (touchReady) {
-
-      Serial.println(
-          "[TOUCH] Initialized successfully."
-      );
-
-    } else {
-
-      Serial.println(
-          "[TOUCH] Initialization failed."
-      );
-    }
+    Serial.println(
+        touchReady
+          ? "[TOUCH] Initialized successfully."
+          : "[TOUCH] Initialization failed."
+    );
 
     if (displayReady) {
       drawHome();
     }
   }
 
-  // Main update loop
   void update() {
-
     if (!displayReady || !touchReady) {
       return;
     }
 
     TouchPoint point;
 
-    bool pressed =
-        picoTouch.read(point) && point.touched;
-
+    bool pressed = picoTouch.read(point) && point.touched;
     uint32_t now = millis();
 
-    if (
-        pressed &&
-        !lastPressed &&
-        (now - lastTap) > 220
-    ) {
-
+    if (pressed && !lastPressed && (now - lastTap) > 220) {
       lastTap = now;
-
       handleTap(point.x, point.y);
     }
 
@@ -477,7 +376,6 @@ namespace PicoUI {
   }
 
   void setMode(Mode mode) {
-
     currentMode = mode;
 
     if (currentMode == Mode::OWNER && displayReady) {
