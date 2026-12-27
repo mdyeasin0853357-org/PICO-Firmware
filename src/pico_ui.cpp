@@ -1013,6 +1013,11 @@ static void showWiFi() {
 void begin() {
     Serial.println("[PICO] Starting display...");
 
+    // Enable Display Backlight
+    pinMode(1, OUTPUT);
+    digitalWrite(1, HIGH);
+    delay(100);
+
     bus = new Arduino_ESP32QSPI(
         45, 47, 21, 48, 40, 39
     );
