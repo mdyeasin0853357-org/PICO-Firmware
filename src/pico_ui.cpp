@@ -768,24 +768,23 @@ static void showWiFi() {
     selectedPage = 1;
 
     lv_obj_t *screen = lv_screen_active();
-
     lv_obj_clean(screen);
-    styleScreen(screen);
+
+    // Light app background
+    lv_obj_set_style_bg_color(
+        screen, PicoTheme::background(), 0
+    );
+    lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
 
     // Header
     lv_obj_t *title = makeLabel(
         screen,
         "Wi-Fi Manager",
-        &lv_font_montserrat_14,
-        PICO_WHITE
+        &lv_font_montserrat_20,
+        PicoTheme::textPrimary()
     );
 
-    lv_obj_align(
-        title,
-        LV_ALIGN_TOP_LEFT,
-        18,
-        18
-    );
+    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 18, 18);
 
     // Back button
     lv_obj_t *back = makeButton(
@@ -793,16 +792,11 @@ static void showWiFi() {
         "< BACK",
         80,
         34,
-        lv_color_hex(0x34415E),
-        lv_color_hex(0x52658A)
+        PicoTheme::blue(),
+        PicoTheme::purple()
     );
 
-    lv_obj_align(
-        back,
-        LV_ALIGN_TOP_RIGHT,
-        -18,
-        15
-    );
+    lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -18, 15);
 
     lv_obj_add_event_cb(
         back,
@@ -815,35 +809,38 @@ static void showWiFi() {
     lv_obj_t *statusCard = lv_obj_create(screen);
 
     lv_obj_set_size(statusCard, 284, 94);
+    lv_obj_align(statusCard, LV_ALIGN_TOP_MID, 0, 65);
 
-    lv_obj_align(
-        statusCard,
-        LV_ALIGN_TOP_MID,
-        0,
-        65
+    lv_obj_set_style_bg_color(
+        statusCard, PicoTheme::card(), 0
     );
-
-    styleGlassCard(statusCard);
+    lv_obj_set_style_bg_opa(statusCard, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(statusCard, 18, 0);
+    lv_obj_set_style_border_color(
+        statusCard, PicoTheme::border(), 0
+    );
+    lv_obj_set_style_border_width(statusCard, 1, 0);
+    lv_obj_set_style_shadow_color(
+        statusCard, PicoTheme::shadow(), 0
+    );
+    lv_obj_set_style_shadow_width(statusCard, 12, 0);
+    lv_obj_set_style_shadow_opa(statusCard, LV_OPA_20, 0);
+    lv_obj_set_style_pad_all(statusCard, 10, 0);
 
     wifiStatusLabel = lv_label_create(statusCard);
 
     lv_obj_set_style_text_color(
-        wifiStatusLabel,
-        PICO_WHITE,
-        0
+        wifiStatusLabel, PicoTheme::textPrimary(), 0
     );
-
     lv_obj_set_style_text_font(
-        wifiStatusLabel,
-        &lv_font_montserrat_14,
-        0
+        wifiStatusLabel, &lv_font_montserrat_14, 0
     );
-
+    lv_label_set_long_mode(
+        wifiStatusLabel, LV_LABEL_LONG_WRAP
+    );
+    lv_obj_set_width(wifiStatusLabel, 260);
     lv_obj_align(
-        wifiStatusLabel,
-        LV_ALIGN_TOP_LEFT,
-        10,
-        8
+        wifiStatusLabel, LV_ALIGN_TOP_LEFT, 0, 5
     );
 
     // Wi-Fi ON/OFF
@@ -852,15 +849,12 @@ static void showWiFi() {
         "Wi-Fi ON / OFF",
         135,
         40,
-        lv_color_hex(0x087FEA),
-        lv_color_hex(0x18B8DB)
+        PicoTheme::blue(),
+        PicoTheme::cyan()
     );
 
     lv_obj_align(
-        wifiToggleButton,
-        LV_ALIGN_TOP_LEFT,
-        18,
-        170
+        wifiToggleButton, LV_ALIGN_TOP_LEFT, 18, 170
     );
 
     lv_obj_add_event_cb(
@@ -870,21 +864,18 @@ static void showWiFi() {
         nullptr
     );
 
-    // Scan
+    // Scan button
     lv_obj_t *scanButton = makeButton(
         screen,
         "SCAN",
         125,
         40,
-        lv_color_hex(0x713CFF),
-        lv_color_hex(0xA33DFF)
+        PicoTheme::purple(),
+        PicoTheme::blue()
     );
 
     lv_obj_align(
-        scanButton,
-        LV_ALIGN_TOP_RIGHT,
-        -18,
-        170
+        scanButton, LV_ALIGN_TOP_RIGHT, -18, 170
     );
 
     lv_obj_add_event_cb(
@@ -896,56 +887,39 @@ static void showWiFi() {
 
     // Network heading
     lv_obj_t *networkTitle = makeLabel(
-    screen,
-    "Available Networks",
-    &lv_font_montserrat_14,
-    PICO_WHITE
-);
+        screen,
+        "Available Networks",
+        &lv_font_montserrat_16,
+        PicoTheme::textPrimary()
+    );
 
     lv_obj_align(
-        networkTitle,
-        LV_ALIGN_TOP_LEFT,
-        20,
-        220
+        networkTitle, LV_ALIGN_TOP_LEFT, 20, 220
     );
 
     // Network list
     networkList = lv_obj_create(screen);
 
-    lv_obj_set_size(
-        networkList,
-        280,
-        155
-    );
-
+    lv_obj_set_size(networkList, 280, 155);
     lv_obj_align(
-        networkList,
-        LV_ALIGN_TOP_MID,
-        0,
-        250
+        networkList, LV_ALIGN_TOP_MID, 0, 250
     );
 
+    lv_obj_set_style_bg_color(
+        networkList, PicoTheme::card(), 0
+    );
     lv_obj_set_style_bg_opa(
-        networkList,
-        LV_OPA_TRANSP,
-        0
+        networkList, LV_OPA_COVER, 0
     );
-
-    lv_obj_set_style_border_width(
-        networkList,
-        0,
-        0
+    lv_obj_set_style_border_color(
+        networkList, PicoTheme::border(), 0
     );
-
-    lv_obj_set_style_pad_all(
-        networkList,
-        2,
-        0
-    );
+    lv_obj_set_style_border_width(networkList, 1, 0);
+    lv_obj_set_style_radius(networkList, 16, 0);
+    lv_obj_set_style_pad_all(networkList, 6, 0);
 
     lv_obj_set_flex_flow(
-        networkList,
-        LV_FLEX_FLOW_COLUMN
+        networkList, LV_FLEX_FLOW_COLUMN
     );
 
     lv_obj_set_flex_align(
@@ -956,8 +930,7 @@ static void showWiFi() {
     );
 
     lv_obj_set_scrollbar_mode(
-        networkList,
-        LV_SCROLLBAR_MODE_AUTO
+        networkList, LV_SCROLLBAR_MODE_AUTO
     );
 
     // Disconnect button
@@ -966,15 +939,12 @@ static void showWiFi() {
         "Disconnect",
         130,
         34,
-        lv_color_hex(0xB83252),
-        lv_color_hex(0xE45A70)
+        PicoTheme::orange(),
+        lv_color_hex(0xE85D75)
     );
 
     lv_obj_align(
-        disconnectButton,
-        LV_ALIGN_BOTTOM_MID,
-        0,
-        -8
+        disconnectButton, LV_ALIGN_BOTTOM_MID, 0, -8
     );
 
     lv_obj_add_event_cb(
