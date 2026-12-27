@@ -308,7 +308,7 @@ static void showHome() {
         header,
         "PICO",
         &lv_font_montserrat_20,
-        PICO_WHITE,
+        PICO_WHITE
     );
 
     // PICO Core
@@ -361,7 +361,7 @@ static void showHome() {
 
     lv_obj_set_style_text_color(
         coreText,
-        PICO_WHITE,,
+        PICO_WHITE,
         0
     );
 
