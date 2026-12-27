@@ -257,7 +257,7 @@ static lv_obj_t *makeButton(
 
     lv_obj_set_style_text_color(
         label,
-        WHITE,
+        PICO_WHITE,
         0
     );
 
@@ -308,7 +308,7 @@ static void showHome() {
         header,
         "PICO",
         &lv_font_montserrat_20,
-        WHITE
+        PICO_WHITE,
     );
 
     // PICO Core
@@ -361,7 +361,7 @@ static void showHome() {
 
     lv_obj_set_style_text_color(
         coreText,
-        WHITE,
+        PICO_WHITE,,
         0
     );
 
@@ -385,7 +385,7 @@ static void showHome() {
         greeting,
         "Hello! Welcome to PICO",
         &lv_font_montserrat_16,
-        WHITE
+        PICO_WHITE,
     );
 
     lv_obj_align(
@@ -495,7 +495,7 @@ static void showHome() {
 
         lv_obj_set_style_text_color(
             symbol,
-            WHITE,
+            PICO_WHITE,
             0
         );
 
