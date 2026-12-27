@@ -551,6 +551,7 @@ static void showHome() {
 // WIFI NETWORK LIST
 // --------------------------------------------------
 
+
 static void updateNetworkList() {
     if (networkList == nullptr) {
         return;
@@ -563,7 +564,7 @@ static void updateNetworkList() {
             networkList,
             "Wi-Fi is turned OFF",
             &lv_font_montserrat_14,
-            MUTED
+            PicoTheme::textSecondary()
         );
         return;
     }
@@ -575,7 +576,7 @@ static void updateNetworkList() {
             networkList,
             "No networks found. Press Scan.",
             &lv_font_montserrat_14,
-            MUTED
+            PicoTheme::textSecondary()
         );
         return;
     }
@@ -601,7 +602,7 @@ static void updateNetworkList() {
 
         lv_obj_set_style_bg_color(
             row,
-            lv_color_hex(0x263550),
+            PicoTheme::background(),
             0
         );
 
@@ -611,7 +612,13 @@ static void updateNetworkList() {
             0
         );
 
-        lv_obj_set_style_border_width(row, 0, 0);
+        lv_obj_set_style_border_color(
+            row,
+            PicoTheme::border(),
+            0
+        );
+
+        lv_obj_set_style_border_width(row, 1, 0);
 
         lv_obj_t *name = lv_label_create(row);
 
@@ -619,7 +626,7 @@ static void updateNetworkList() {
 
         lv_obj_set_style_text_color(
             name,
-            PICO_WHITE,
+            PicoTheme::textPrimary(),
             0
         );
 
@@ -653,7 +660,7 @@ static void updateNetworkList() {
 
         lv_obj_set_style_text_color(
             details,
-            lv_color_hex(0x9DBBFF),
+            PicoTheme::textSecondary(),
             0
         );
 
@@ -671,6 +678,7 @@ static void updateNetworkList() {
         );
     }
 }
+
 
 // --------------------------------------------------
 // WIFI ACTIONS
