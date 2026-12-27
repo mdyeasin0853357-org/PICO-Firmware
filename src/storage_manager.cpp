@@ -399,6 +399,7 @@ bool writeTextFile(
   return true;
 }
 
+
 bool copyFile(
   const char* source,
   const char* destination
@@ -413,6 +414,25 @@ bool copyFile(
     return false;
   }
 
+  char tempPath[160];
+
+  int tempLen = snprintf(
+    tempPath,
+    sizeof(tempPath),
+    "%s.pico_tmp",
+    destination
+  );
+
+  if (tempLen <= 0 ||
+      tempLen >= sizeof(tempPath) ||
+      !validPath(tempPath)) {
+    return false;
+  }
+
+  if (SD.exists(tempPath)) {
+    if (!SD.remove(tempPath)) return false;
+  }
+
   File input = SD.open(source, FILE_READ);
 
   if (!input || input.isDirectory()) {
@@ -420,7 +440,9 @@ bool copyFile(
     return false;
   }
 
-  File output = SD.open(destination, FILE_WRITE);
+  uint64_t expectedSize = input.size();
+
+  File output = SD.open(tempPath, FILE_WRITE);
 
   if (!output) {
     input.close();
@@ -428,28 +450,96 @@ bool copyFile(
   }
 
   uint8_t buffer[COPY_BUFFER_SIZE];
+  uint64_t copied = 0;
   bool success = true;
 
-  while (input.available()) {
-    size_t bytesRead = input.read(buffer, sizeof(buffer));
+  while (copied < expectedSize) {
+    size_t amount = expectedSize - copied;
 
-    if (bytesRead == 0) break;
+    if (amount > sizeof(buffer)) {
+      amount = sizeof(buffer);
+    }
 
-    if (output.write(buffer, bytesRead) != bytesRead) {
+    size_t received = input.read(buffer, amount);
+
+    if (received == 0 ||
+        output.write(buffer, received) != received) {
       success = false;
       break;
     }
+
+    copied += received;
   }
 
   output.flush();
   output.close();
   input.close();
 
-  if (!success) {
-    SD.remove(destination);
+  if (!success || copied != expectedSize) {
+    SD.remove(tempPath);
+    return false;
   }
 
-  return success;
+  File verify = SD.open(tempPath, FILE_READ);
+
+  if (!verify || verify.isDirectory() ||
+      verify.size() != expectedSize) {
+    if (verify) verify.close();
+    SD.remove(tempPath);
+    return false;
+  }
+
+  File original = SD.open(source, FILE_READ);
+
+  if (!original || original.isDirectory()) {
+    if (original) original.close();
+    verify.close();
+    SD.remove(tempPath);
+    return false;
+  }
+
+  uint8_t originalBuffer[COPY_BUFFER_SIZE];
+  uint8_t copiedBuffer[COPY_BUFFER_SIZE];
+
+  uint64_t checked = 0;
+
+  while (checked < expectedSize) {
+    size_t amount = expectedSize - checked;
+
+    if (amount > sizeof(originalBuffer)) {
+      amount = sizeof(originalBuffer);
+    }
+
+    size_t a = original.read(originalBuffer, amount);
+    size_t b = verify.read(copiedBuffer, amount);
+
+    if (a != amount ||
+        b != amount ||
+        memcmp(originalBuffer, copiedBuffer, amount) != 0) {
+      success = false;
+      break;
+    }
+
+    checked += amount;
+  }
+
+  original.close();
+  verify.close();
+
+  if (!success || checked != expectedSize) {
+    SD.remove(tempPath);
+    Serial.println("[SD] Copy verification failed.");
+    return false;
+  }
+
+  if (!SD.rename(tempPath, destination)) {
+    SD.remove(tempPath);
+    Serial.println("[SD] Copy installation failed.");
+    return false;
+  }
+
+  Serial.println("[SD] File copied and verified.");
+  return true;
 }
 
 bool moveFile(
