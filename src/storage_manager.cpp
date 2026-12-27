@@ -246,58 +246,156 @@ bool readTextFile(
   return true;
 }
 
+
 bool writeTextFile(
   const char* path,
   const char* content
 ) {
-  if (!ensureReady() || !validPath(path) ||
-      !content || protectedPath(path)) {
+  if (!ensureReady() ||
+      !validPath(path) ||
+      !content ||
+      protectedPath(path)) {
     return false;
   }
 
-  char tempPath[180];
+  char tempPath[160];
+  char backupPath[160];
 
-  snprintf(
+  int tempLen = snprintf(
     tempPath,
     sizeof(tempPath),
     "%s.tmp",
     path
   );
 
-  if (SD.exists(tempPath)) {
-    SD.remove(tempPath);
+  int backupLen = snprintf(
+    backupPath,
+    sizeof(backupPath),
+    "%s.bak",
+    path
+  );
+
+  if (tempLen <= 0 || tempLen >= sizeof(tempPath) ||
+      backupLen <= 0 || backupLen >= sizeof(backupPath) ||
+      !validPath(tempPath) ||
+      !validPath(backupPath)) {
+    return false;
   }
 
+  // Do not overwrite an unfinished backup.
+  if (SD.exists(backupPath)) {
+    Serial.println("[SD] Backup already exists.");
+    return false;
+  }
+
+  // Check whether the destination is a directory.
+  if (SD.exists(path)) {
+    File existing = SD.open(path);
+
+    if (!existing || existing.isDirectory()) {
+      if (existing) existing.close();
+      return false;
+    }
+
+    existing.close();
+  }
+
+  if (SD.exists(tempPath)) {
+    if (!SD.remove(tempPath)) {
+      return false;
+    }
+  }
+
+  // Write temporary file.
   File file = SD.open(tempPath, FILE_WRITE);
 
   if (!file) return false;
 
-  size_t length = strlen(content);
+  size_t expected = strlen(content);
+
   size_t written = file.write(
     reinterpret_cast<const uint8_t*>(content),
-    length
+    expected
   );
 
   file.flush();
   file.close();
 
-  if (written != length) {
+  if (written != expected) {
     SD.remove(tempPath);
     return false;
   }
 
-  if (SD.exists(path)) {
-    if (!SD.remove(path)) {
-      SD.remove(tempPath);
-      return false;
+  // Verify temporary file contents.
+  File verify = SD.open(tempPath, FILE_READ);
+
+  if (!verify || verify.size() != expected) {
+    if (verify) verify.close();
+    SD.remove(tempPath);
+    return false;
+  }
+
+  char buffer[256];
+  size_t offset = 0;
+  bool verified = true;
+
+  while (offset < expected) {
+    size_t amount = expected - offset;
+
+    if (amount > sizeof(buffer)) {
+      amount = sizeof(buffer);
+    }
+
+    size_t received = verify.read(
+      reinterpret_cast<uint8_t*>(buffer),
+      amount
+    );
+
+    if (received != amount ||
+        memcmp(buffer, content + offset, amount) != 0) {
+      verified = false;
+      break;
+    }
+
+    offset += received;
+  }
+
+  verify.close();
+
+  if (!verified) {
+    SD.remove(tempPath);
+    Serial.println("[SD] Temporary file verification failed.");
+    return false;
+  }
+
+  bool hadOldFile = SD.exists(path);
+
+  // Preserve the old file before installing the new one.
+  if (hadOldFile && !SD.rename(path, backupPath)) {
+    SD.remove(tempPath);
+    Serial.println("[SD] Could not preserve old file.");
+    return false;
+  }
+
+  // Install the verified temporary file.
+  if (!SD.rename(tempPath, path)) {
+    if (hadOldFile) {
+      SD.rename(backupPath, path);
+    }
+
+    SD.remove(tempPath);
+    Serial.println("[SD] New file installation failed.");
+    return false;
+  }
+
+  // New file is installed; remove backup if possible.
+  if (hadOldFile && SD.exists(backupPath)) {
+    if (!SD.remove(backupPath)) {
+      Serial.println("[SD] Warning: Backup remains.");
     }
   }
 
-  if (!SD.rename(tempPath, path)) {
-    SD.remove(tempPath);
-    return false;
-  }
-
+  Serial.println("[SD] File saved successfully.");
   return true;
 }
 
