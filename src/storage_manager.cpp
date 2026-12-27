@@ -12,14 +12,67 @@ namespace PicoStorage {
   static bool sdReady = false;
   static unsigned long lastStatusLog = 0;
 
-  static void createFolder(const char* path) {
-    if (!SD.exists(path)) {
-      if (SD.mkdir(path)) {
-        Serial.printf("[SD] Folder created: %s\n", path);
-      } else {
-        Serial.printf("[SD] Folder failed: %s\n", path);
-      }
+  static bool createFolder(const char* path) {
+    if (SD.exists(path)) {
+      return true;
     }
+
+    if (SD.mkdir(path)) {
+      Serial.printf("[SD] Folder created: %s\n", path);
+      return true;
+    }
+
+    Serial.printf("[SD] Folder failed: %s\n", path);
+    return false;
+  }
+
+  static bool testReadWrite() {
+    char testPath[48];
+
+    snprintf(
+      testPath,
+      sizeof(testPath),
+      "/PICO/.test_%lu.tmp",
+      millis()
+    );
+
+    const char* testText = "PICO SD storage test";
+
+    File writeFile = SD.open(testPath, FILE_WRITE);
+
+    if (!writeFile) {
+      Serial.println("[SD] Write test failed.");
+      return false;
+    }
+
+    writeFile.println(testText);
+    writeFile.flush();
+    writeFile.close();
+
+    File readFile = SD.open(testPath, FILE_READ);
+
+    if (!readFile) {
+      Serial.println("[SD] Read test failed.");
+      SD.remove(testPath);
+      return false;
+    }
+
+    String result = readFile.readStringUntil('\n');
+    readFile.close();
+
+    bool passed = (result == testText);
+
+    if (SD.exists(testPath)) {
+      SD.remove(testPath);
+    }
+
+    if (passed) {
+      Serial.println("[SD] Read/write test passed.");
+    } else {
+      Serial.println("[SD] Read/write verification failed.");
+    }
+
+    return passed;
   }
 
   void begin() {
@@ -56,6 +109,11 @@ namespace PicoStorage {
     Serial.println("[SD] Card mounted successfully.");
 
     Serial.printf(
+      "[SD] Card size: %llu MB\n",
+      SD.cardSize() / (1024ULL * 1024ULL)
+    );
+
+    Serial.printf(
       "[SD] Total: %llu MB\n",
       SD.totalBytes() / (1024ULL * 1024ULL)
     );
@@ -65,40 +123,32 @@ namespace PicoStorage {
       SD.usedBytes() / (1024ULL * 1024ULL)
     );
 
-    // Create PICO folders without deleting existing files.
-    createFolder("/PICO");
-    createFolder("/PICO/Settings");
-    createFolder("/PICO/Apps");
-    createFolder("/PICO/Games");
-    createFolder("/PICO/Models");
-    createFolder("/PICO/Study");
-    createFolder("/PICO/Media");
-    createFolder("/PICO/Media/Photos");
-    createFolder("/PICO/Media/Videos");
-    createFolder("/PICO/Music");
-    createFolder("/PICO/Files");
-    createFolder("/PICO/Downloads");
-    createFolder("/PICO/Notes");
-    createFolder("/PICO/History");
-    createFolder("/PICO/Backups");
+    const char* folders[] = {
+      "/PICO",
+      "/PICO/Settings",
+      "/PICO/Apps",
+      "/PICO/Games",
+      "/PICO/Models",
+      "/PICO/Study",
+      "/PICO/Media",
+      "/PICO/Media/Photos",
+      "/PICO/Media/Videos",
+      "/PICO/Music",
+      "/PICO/Files",
+      "/PICO/Downloads",
+      "/PICO/Notes",
+      "/PICO/History",
+      "/PICO/Backups"
+    };
 
-    // Read/write test using a temporary file.
-    File testFile = SD.open(
-      "/PICO/.storage_test.tmp",
-      FILE_WRITE
-    );
+    for (const char* folder : folders) {
+      createFolder(folder);
+    }
 
-    if (testFile) {
-      testFile.println("PICO SD storage test");
-      testFile.close();
+    bool testPassed = testReadWrite();
 
-      if (SD.remove("/PICO/.storage_test.tmp")) {
-        Serial.println("[SD] Read/write test passed.");
-      } else {
-        Serial.println("[SD] Test file cleanup failed.");
-      }
-    } else {
-      Serial.println("[SD] Write test failed.");
+    if (!testPassed) {
+      Serial.println("[SD] Warning: Storage test did not pass.");
     }
 
     Serial.println("[SD] Initialization complete.");
@@ -110,9 +160,12 @@ namespace PicoStorage {
     if (millis() - lastStatusLog >= 30000) {
       lastStatusLog = millis();
 
+      uint64_t total = SD.totalBytes();
+      uint64_t used = SD.usedBytes();
+
       Serial.printf(
         "[SD] Free: %llu MB\n",
-        (SD.totalBytes() - SD.usedBytes()) /
+        (total >= used ? total - used : 0) /
         (1024ULL * 1024ULL)
       );
     }
