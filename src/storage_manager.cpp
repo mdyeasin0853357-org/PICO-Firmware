@@ -21,7 +21,7 @@ static bool validPath(const char* path) {
   if (!path || path[0] != '/') return false;
 
   size_t len = strlen(path);
-  if (len < 6 || len >= 160) return false;
+  if (len < 5 || len >= 160) return false;
 
   if (strncmp(path, "/PICO", 5) != 0) return false;
   if (path[5] != '\0' && path[5] != '/') return false;
