@@ -1,3 +1,4 @@
+
 #pragma once
 
 namespace PicoUI {
@@ -11,7 +12,7 @@ namespace PicoUI {
     HOME,
     SETTINGS,
     NETWORK,
-    DISPLAY,
+    DISPLAY_SETTINGS,
     SOUND,
     STORAGE,
     APPS,
