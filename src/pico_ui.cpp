@@ -700,15 +700,12 @@ static void showSettings() {
 // ============================================================
 
 static void wifiToggleEvent(lv_event_t* e) {
-    (void)e;
+    bool enabled = WiFiManagerPico::isEnabled();
 
-    if (WiFiManagerPico::isEnabled()) {
-        WiFiManagerPico::disable();
-    } else {
-        WiFiManagerPico::enable();
-    }
+    WiFiManagerPico::setEnabled(!enabled);
 
     updateWiFiStatus();
+    updateNetworkList();
 }
 
 static void wifiScanEvent(lv_event_t* e) {
@@ -888,8 +885,7 @@ static void updateNetworkList() {
     }
 
     for (int i = 0; i < count; i++) {
-        const char* ssid =
-            WiFiManagerPico::getNetworkSSID(i);
+        String ssid = WiFiManagerPico::getNetworkSSID(i);
 
         int rssi =
             WiFiManagerPico::getNetworkRSSI(i);
