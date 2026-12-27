@@ -619,7 +619,7 @@ static void updateNetworkList() {
 
         lv_obj_set_style_text_color(
             name,
-            WHITE,
+            PICO_WHITE,
             0
         );
 
@@ -776,7 +776,7 @@ static void showWiFi() {
     lv_obj_t *title = makeLabel(
         screen,
         "Wi-Fi Manager",
-        &lv_font_montserrat_20,
+        &lv_font_montserrat_16,
         WHITE
     );
 
