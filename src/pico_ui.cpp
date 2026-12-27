@@ -307,7 +307,7 @@ static void showHome() {
     makeLabel(
         header,
         "PICO",
-        &lv_font_montserrat_20,
+        &lv_font_montserrat_14,
         PICO_WHITE
     );
 
