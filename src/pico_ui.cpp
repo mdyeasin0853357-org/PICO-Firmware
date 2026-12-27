@@ -1,569 +1,453 @@
-#include "pico_theme.h"
 #include "pico_ui.h"
+#include "pico_theme.h"
 #include "board_config.h"
 #include "JC3248W535_Touch.h"
 #include "wifi_manager.h"
 #include "wifi_signal_tools.h"
+#include "storage_manager.h"
 #include "pico_file_manager.h"
 
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 #include <lvgl.h>
 #include <esp_heap_caps.h>
+#include <WiFi.h>
+#include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 namespace PicoUI {
+
+// ============================================================
+// CONFIGURATION
+// ============================================================
+
+static constexpr int SCREEN_W = 320;
+static constexpr int SCREEN_H = 480;
+static constexpr int BUFFER_LINES = 30;
+
+// ============================================================
+// COLORS
+// ============================================================
+
+static const lv_color_t PICO_WHITE  = lv_color_hex(0xFFFFFF);
+static const lv_color_t PICO_BG     = lv_color_hex(0xF4F6FA);
+static const lv_color_t PICO_TEXT   = lv_color_hex(0x202633);
+static const lv_color_t PICO_MUTED  = lv_color_hex(0x778091);
+static const lv_color_t PICO_BLUE   = lv_color_hex(0x3978E8);
+static const lv_color_t PICO_PURPLE = lv_color_hex(0x8062D6);
+static const lv_color_t PICO_CYAN   = lv_color_hex(0x36AFC5);
+static const lv_color_t PICO_GREEN  = lv_color_hex(0x35A875);
+static const lv_color_t PICO_ORANGE = lv_color_hex(0xE99A43);
+static const lv_color_t PICO_BORDER = lv_color_hex(0xE1E5EC);
+
+// ============================================================
+// STATE
+// ============================================================
 
 static Mode currentMode = Mode::OWNER;
 static Page currentPage = Page::HOME;
 static Page previousPage = Page::HOME;
 
-static constexpr int SCREEN_W = 320;
-static constexpr int SCREEN_H = 480;
-static constexpr int BUFFER_LINES = 40;
-
-static Arduino_DataBus *bus = nullptr;
-static Arduino_GFX *panel = nullptr;
-static Arduino_GFX *canvas = nullptr;
-
-static lv_display_t *lvDisplay = nullptr;
-static lv_indev_t *lvTouch = nullptr;
-static uint16_t *drawBuffer = nullptr;
-
-static JC3248W535_Touch touch;
-
 static bool displayReady = false;
 static bool touchReady = false;
 
-static lv_obj_t *networkList = nullptr;
-static lv_obj_t *wifiStatusLabel = nullptr;
+static unsigned long lastUpdate = 0;
 
-// ==================================================
-// PICO COLORS
-// ==================================================
+// ============================================================
+// DISPLAY OBJECTS
+// ============================================================
 
-static const lv_color_t PICO_WHITE =
-    lv_color_hex(0xFFFFFF);
+static Arduino_DataBus* bus = nullptr;
+static Arduino_GFX* panel = nullptr;
+static Arduino_GFX* canvas = nullptr;
 
-static const lv_color_t PICO_BG =
-    lv_color_hex(0xF3F6FC);
+static lv_display_t* lvDisplay = nullptr;
+static uint16_t* drawBuffer = nullptr;
 
-static const lv_color_t PICO_TEXT =
-    lv_color_hex(0x202A44);
+// ============================================================
+// TOUCH OBJECT
+// ============================================================
 
-static const lv_color_t PICO_MUTED =
-    lv_color_hex(0x7C879D);
+static JC3248W535_Touch touch;
 
-static const lv_color_t PICO_BLUE =
-    lv_color_hex(0x438BFA);
+// ============================================================
+// PAGE OBJECTS
+// ============================================================
 
-static const lv_color_t PICO_PURPLE =
-    lv_color_hex(0x9167F8);
+static lv_obj_t* networkList = nullptr;
+static lv_obj_t* wifiStatusLabel = nullptr;
 
-static const lv_color_t PICO_CYAN =
-    lv_color_hex(0x35C6D9);
-
-static const lv_color_t PICO_GREEN =
-    lv_color_hex(0x35B987);
-
-static const lv_color_t PICO_ORANGE =
-    lv_color_hex(0xFFAA55);
-
-static const lv_color_t PICO_BORDER =
-    lv_color_hex(0xE4EAF4);
-
-// ==================================================
+// ============================================================
 // FORWARD DECLARATIONS
-// ==================================================
+// ============================================================
+
+static void renderPage(Page page);
 
 static void showHome();
 static void showSettings();
 static void showWiFi();
 static void showGenericPage(Page page);
-static void renderPage(Page page);
+static void showRemainingPage(Page page);
+
 static void updateNetworkList();
 static void updateWiFiStatus();
 
-// ==================================================
-// LVGL AND DISPLAY
-// ==================================================
+static const char* getPageTitle(Page page);
 
-static uint32_t getTick() {
-    return millis();
-}
+static lv_obj_t* makeScrollPage();
 
-static void flushDisplay(
-    lv_display_t *display,
-    const lv_area_t *area,
-    uint8_t *pxMap
-) {
-    if (canvas != nullptr) {
-        int32_t width =
-            area->x2 - area->x1 + 1;
+static void addAppHeader(
+    lv_obj_t* parent,
+    const char* title
+);
 
-        int32_t height =
-            area->y2 - area->y1 + 1;
+static void addInfoCard(
+    lv_obj_t* parent,
+    const char* title,
+    const char* value
+);
 
-        canvas->draw16bitRGBBitmap(
-            area->x1,
-            area->y1,
-            (uint16_t *)pxMap,
-            width,
-            height
-        );
+// ============================================================
+// BASIC STYLE HELPERS
+// ============================================================
 
-        canvas->flush();
-    }
-
-    lv_display_flush_ready(display);
-}
-
-static void touchReadCallback(
-    lv_indev_t *indev,
-    lv_indev_data_t *data
-) {
-    (void)indev;
-
-    if (!touchReady) {
-        data->state = LV_INDEV_STATE_RELEASED;
-        return;
-    }
-
-    TouchPoint point;
-
-    if (touch.read(point) && point.touched) {
-        data->point.x = point.x;
-        data->point.y = point.y;
-        data->state = LV_INDEV_STATE_PRESSED;
-    } else {
-        data->state = LV_INDEV_STATE_RELEASED;
-    }
-}
-
-// ==================================================
-// COMMON UI STYLES
-// ==================================================
-
-static void styleScreen(lv_obj_t *screen) {
+static void styleCard(lv_obj_t* obj) {
     lv_obj_set_style_bg_color(
-        screen, PICO_BG, 0
-    );
-
-    lv_obj_set_style_bg_opa(
-        screen, LV_OPA_COVER, 0
-    );
-
-    lv_obj_set_style_pad_all(
-        screen, 0, 0
-    );
-}
-
-static void styleCard(lv_obj_t *obj) {
-    lv_obj_set_style_radius(obj, 18, 0);
-
-    lv_obj_set_style_bg_color(
-        obj, PICO_WHITE, 0
-    );
-
-    lv_obj_set_style_bg_opa(
-        obj, LV_OPA_COVER, 0
-    );
-
-    lv_obj_set_style_border_width(
-        obj, 1, 0
-    );
-
-    lv_obj_set_style_border_color(
-        obj, PICO_BORDER, 0
-    );
-
-    lv_obj_set_style_shadow_width(
-        obj, 10, 0
-    );
-
-    lv_obj_set_style_shadow_color(
-        obj, lv_color_hex(0xC8D3E5), 0
-    );
-
-    lv_obj_set_style_shadow_opa(
-        obj, LV_OPA_20, 0
-    );
-
-    lv_obj_set_style_pad_all(
-        obj, 10, 0
-    );
-}
-
-static void styleGlass(lv_obj_t *obj) {
-    lv_obj_set_style_radius(obj, 22, 0);
-
-    lv_obj_set_style_bg_color(
-        obj, PICO_WHITE, 0
-    );
-
-    lv_obj_set_style_bg_opa(
-        obj, LV_OPA_80, 0
-    );
-
-    lv_obj_set_style_border_width(
-        obj, 1, 0
-    );
-
-    lv_obj_set_style_border_color(
-        obj, PICO_BORDER, 0
-    );
-
-    lv_obj_set_style_shadow_width(
-        obj, 14, 0
-    );
-
-    lv_obj_set_style_shadow_color(
-        obj, lv_color_hex(0xAABBD5), 0
-    );
-
-    lv_obj_set_style_shadow_opa(
-        obj, LV_OPA_20, 0
-    );
-}
-
-static void styleButton(
-    lv_obj_t *button,
-    lv_color_t color1,
-    lv_color_t color2
-) {
-    lv_obj_set_style_radius(
-        button, 15, 0
-    );
-
-    lv_obj_set_style_bg_color(
-        button, color1, 0
-    );
-
-    lv_obj_set_style_bg_grad_color(
-        button, color2, 0
-    );
-
-    lv_obj_set_style_bg_grad_dir(
-        button, LV_GRAD_DIR_VER, 0
-    );
-
-    lv_obj_set_style_bg_opa(
-        button, LV_OPA_COVER, 0
-    );
-
-    lv_obj_set_style_border_width(
-        button, 0, 0
-    );
-}
-
-// ==================================================
-// LABEL CREATION
-// ==================================================
-
-static lv_obj_t *makeLabel(
-    lv_obj_t *parent,
-    const char *text,
-    const lv_font_t *font,
-    lv_color_t color
-) {
-    lv_obj_t *label = lv_label_create(parent);
-
-    lv_label_set_text(label, text);
-
-    lv_obj_set_style_text_font(
-        label, font, 0
-    );
-
-    lv_obj_set_style_text_color(
-        label, color, 0
-    );
-
-    return label;
-}
-
-// ==================================================
-// BUTTON CREATION
-// ==================================================
-
-static lv_obj_t *makeButton(
-    lv_obj_t *parent,
-    const char *text,
-    int width,
-    int height,
-    lv_color_t color1,
-    lv_color_t color2
-) {
-    lv_obj_t *button = lv_button_create(parent);
-
-    lv_obj_set_size(
-        button, width, height
-    );
-
-    styleButton(
-        button, color1, color2
-    );
-
-    lv_obj_t *label = lv_label_create(button);
-
-    lv_label_set_text(label, text);
-
-    lv_obj_set_style_text_font(
-        label,
-        &lv_font_montserrat_14,
-        0
-    );
-
-    lv_obj_set_style_text_color(
-        label,
+        obj,
         PICO_WHITE,
         0
     );
 
-    lv_obj_center(label);
+    lv_obj_set_style_bg_opa(
+        obj,
+        LV_OPA_COVER,
+        0
+    );
 
-    return button;
+    lv_obj_set_style_border_color(
+        obj,
+        PICO_BORDER,
+        0
+    );
+
+    lv_obj_set_style_border_width(
+        obj,
+        1,
+        0
+    );
+
+    lv_obj_set_style_radius(
+        obj,
+        14,
+        0
+    );
+
+    lv_obj_set_style_pad_all(
+        obj,
+        10,
+        0
+    );
 }
 
-// ==================================================
-// SCROLL PAGE
-// ==================================================
+static void styleLabel(
+    lv_obj_t* label,
+    const lv_color_t& color
+) {
+    lv_obj_set_style_text_color(
+        label,
+        color,
+        0
+    );
 
-static lv_obj_t *makeScrollPage() {
-    lv_obj_t *screen = lv_screen_active();
+    lv_obj_set_style_text_font(
+        label,
+        &lv_font_montserrat_14,
+        0
+    );
+}
+
+// ============================================================
+// SCROLL PAGE
+// ============================================================
+
+static lv_obj_t* makeScrollPage() {
+    lv_obj_t* screen = lv_screen_active();
 
     lv_obj_clean(screen);
 
-    styleScreen(screen);
+    lv_obj_set_style_bg_color(
+        screen,
+        PICO_BG,
+        0
+    );
 
-    lv_obj_t *scroll = lv_obj_create(screen);
+    lv_obj_set_style_bg_opa(
+        screen,
+        LV_OPA_COVER,
+        0
+    );
+
+    lv_obj_t* scroll = lv_obj_create(screen);
 
     lv_obj_set_size(
-        scroll, SCREEN_W, SCREEN_H
-    );
-
-    lv_obj_set_pos(scroll, 0, 0);
-
-    lv_obj_set_style_bg_opa(
-        scroll, LV_OPA_TRANSP, 0
-    );
-
-    lv_obj_set_style_border_width(
-        scroll, 0, 0
-    );
-
-    lv_obj_set_style_pad_all(
-        scroll, 14, 0
-    );
-
-    lv_obj_set_style_pad_row(
-        scroll, 10, 0
-    );
-
-    lv_obj_set_flex_flow(
-        scroll, LV_FLEX_FLOW_COLUMN
-    );
-
-    lv_obj_set_scroll_dir(
-        scroll, LV_DIR_VER
-    );
-
-    lv_obj_set_scrollbar_mode(
-        scroll, LV_SCROLLBAR_MODE_AUTO
-    );
-
-    return scroll;
-}
-
-// ==================================================
-// NAVIGATION EVENTS
-// ==================================================
-
-static void navigationEvent(lv_event_t *event) {
-    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
-        return;
-    }
-
-    Page page = (Page)(intptr_t)
-        lv_event_get_user_data(event);
-
-    openPage(page);
-}
-
-static void backEvent(lv_event_t *event) {
-    if (lv_event_get_code(event) == LV_EVENT_CLICKED) {
-        goBack();
-    }
-}
-
-static void homeEvent(lv_event_t *event) {
-    if (lv_event_get_code(event) == LV_EVENT_CLICKED) {
-        goHome();
-    }
-}
-
-// ==================================================
-// COMMON APP HEADER
-// ==================================================
-
-static void addAppHeader(
-    lv_obj_t *parent,
-    const char *title
-) {
-    lv_obj_t *header = lv_obj_create(parent);
-
-    lv_obj_set_size(header, 278, 48);
-
-    lv_obj_set_style_bg_opa(
-        header, LV_OPA_TRANSP, 0
-    );
-
-    lv_obj_set_style_border_width(
-        header, 0, 0
-    );
-
-    lv_obj_set_style_pad_all(
-        header, 0, 0
-    );
-
-    lv_obj_t *back = makeButton(
-        header,
-        "<",
-        40,
-        36,
-        PICO_BLUE,
-        PICO_PURPLE
+        scroll,
+        SCREEN_W - 20,
+        SCREEN_H - 20
     );
 
     lv_obj_align(
-        back, LV_ALIGN_LEFT_MID, 0, 0
-    );
-
-    lv_obj_add_event_cb(
-        back,
-        backEvent,
-        LV_EVENT_CLICKED,
-        nullptr
-    );
-
-    lv_obj_t *heading = makeLabel(
-        header,
-        title,
-        &lv_font_montserrat_14,
-        PICO_TEXT
-    );
-
-    lv_obj_align(
-        heading,
-        LV_ALIGN_LEFT_MID,
-        50,
-        0
-    );
-
-    lv_obj_t *home = makeButton(
-        header,
-        "HOME",
-        56,
-        34,
-        PICO_GREEN,
-        PICO_CYAN
-    );
-
-    lv_obj_align(
-        home,
-        LV_ALIGN_RIGHT_MID,
-        0,
-        0
-    );
-
-    lv_obj_add_event_cb(
-        home,
-        homeEvent,
-        LV_EVENT_CLICKED,
-        nullptr
-    );
-}
-
-// ==================================================
-// HOME SCREEN
-// ==================================================
-
-static void showHome() {
-    currentPage = Page::HOME;
-
-    lv_obj_t *screen = lv_screen_active();
-
-    lv_obj_clean(screen);
-
-    styleScreen(screen);
-
-    lv_obj_t *header = lv_obj_create(screen);
-
-    lv_obj_remove_style_all(header);
-
-    lv_obj_set_size(header, 284, 54);
-
-    lv_obj_align(
-        header,
+        scroll,
         LV_ALIGN_TOP_MID,
         0,
         10
     );
 
-    makeLabel(
-        header,
-        "PICO",
-        &lv_font_montserrat_14,
-        PICO_TEXT
-    );
-
-    lv_obj_t *mode = makeLabel(
-        header,
-        currentMode == Mode::OWNER
-            ? "OWNER"
-            : "PUBLIC",
-        &lv_font_montserrat_14,
-        PICO_MUTED
-    );
-
-    lv_obj_align(
-        mode,
-        LV_ALIGN_RIGHT_MID,
-        -56,
+    lv_obj_set_style_bg_opa(
+        scroll,
+        LV_OPA_TRANSP,
         0
     );
 
-    lv_obj_t *core = lv_obj_create(header);
-
-    lv_obj_set_size(core, 46, 46);
-
-    lv_obj_align(
-        core,
-        LV_ALIGN_RIGHT_MID,
+    lv_obj_set_style_border_width(
+        scroll,
         0,
         0
     );
 
-    lv_obj_set_style_radius(
-        core,
-        LV_RADIUS_CIRCLE,
+    lv_obj_set_style_pad_all(
+        scroll,
+        4,
         0
+    );
+
+    lv_obj_set_style_pad_row(
+        scroll,
+        10,
+        0
+    );
+
+    lv_obj_set_scroll_dir(
+        scroll,
+        LV_DIR_VER
+    );
+
+    lv_obj_set_flex_flow(
+        scroll,
+        LV_FLEX_FLOW_COLUMN
+    );
+
+    return scroll;
+}
+
+// ============================================================
+// APP HEADER
+// ============================================================
+
+static void addAppHeader(
+    lv_obj_t* parent,
+    const char* title
+) {
+    lv_obj_t* header = lv_obj_create(parent);
+
+    lv_obj_set_width(
+        header,
+        LV_PCT(100)
+    );
+
+    lv_obj_set_height(
+        header,
+        54
+    );
+
+    lv_obj_set_style_bg_opa(
+        header,
+        LV_OPA_TRANSP,
+        0
+    );
+
+    lv_obj_set_style_border_width(
+        header,
+        0,
+        0
+    );
+
+    lv_obj_set_style_pad_all(
+        header,
+        4,
+        0
+    );
+
+    lv_obj_t* titleLabel = lv_label_create(header);
+
+    lv_label_set_text(
+        titleLabel,
+        title
+    );
+
+    styleLabel(
+        titleLabel,
+        PICO_TEXT
+    );
+
+    lv_obj_align(
+        titleLabel,
+        LV_ALIGN_LEFT_MID,
+        0,
+        0
+    );
+
+    lv_obj_t* picoLabel = lv_label_create(header);
+
+    lv_label_set_text(
+        picoLabel,
+        "PICO"
+    );
+
+    styleLabel(
+        picoLabel,
+        PICO_BLUE
+    );
+
+    lv_obj_align(
+        picoLabel,
+        LV_ALIGN_RIGHT_MID,
+        0,
+        0
+    );
+}
+
+// ============================================================
+// NAVIGATION
+// ============================================================
+
+static void navigationEvent(lv_event_t* e) {
+    Page target = static_cast<Page>(
+        (intptr_t)lv_event_get_user_data(e)
+    );
+
+    previousPage = currentPage;
+    currentPage = target;
+
+    renderPage(currentPage);
+}
+
+static void backEvent(lv_event_t* e) {
+    (void)e;
+
+    currentPage = previousPage;
+
+    renderPage(currentPage);
+}
+
+static void homeEvent(lv_event_t* e) {
+    (void)e;
+
+    previousPage = currentPage;
+    currentPage = Page::HOME;
+
+    renderPage(currentPage);
+}
+
+// ============================================================
+// HOME BUTTON
+// ============================================================
+
+static void addHomeButton(
+    lv_obj_t* parent,
+    const char* title,
+    Page target,
+    const lv_color_t& color
+) {
+    lv_obj_t* button = lv_btn_create(parent);
+
+    lv_obj_set_width(
+        button,
+        LV_PCT(100)
+    );
+
+    lv_obj_set_height(
+        button,
+        48
+    );
+
+    lv_obj_set_style_bg_color(
+        button,
+        color,
+        0
+    );
+
+    lv_obj_set_style_radius(
+        button,
+        13,
+        0
+    );
+
+    lv_obj_add_event_cb(
+        button,
+        navigationEvent,
+        LV_EVENT_CLICKED,
+        (void*)(intptr_t)target
+    );
+
+    lv_obj_t* label = lv_label_create(button);
+
+    lv_label_set_text(
+        label,
+        title
+    );
+
+    styleLabel(
+        label,
+        PICO_WHITE
+    );
+
+    lv_obj_center(label);
+}
+
+// ============================================================
+// HOME PAGE
+// ============================================================
+
+static void showHome() {
+    lv_obj_t* scroll = makeScrollPage();
+
+    addAppHeader(
+        scroll,
+        "YEASIN AI POCKET"
+    );
+
+    lv_obj_t* greeting = lv_label_create(scroll);
+
+    lv_label_set_text(
+        greeting,
+        currentMode == Mode::OWNER
+            ? "Welcome to PICO"
+            : "Welcome"
+    );
+
+    styleLabel(
+        greeting,
+        PICO_TEXT
+    );
+
+    // Main assistant section
+    lv_obj_t* core = lv_obj_create(scroll);
+
+    lv_obj_set_width(
+        core,
+        LV_PCT(100)
+    );
+
+    lv_obj_set_height(
+        core,
+        88
     );
 
     lv_obj_set_style_bg_color(
         core,
-        PICO_PURPLE,
-        0
-    );
-
-    lv_obj_set_style_bg_grad_color(
-        core,
-        PICO_CYAN,
-        0
-    );
-
-    lv_obj_set_style_bg_grad_dir(
-        core,
-        LV_GRAD_DIR_VER,
+        PICO_BLUE,
         0
     );
 
@@ -573,321 +457,139 @@ static void showHome() {
         0
     );
 
+    lv_obj_set_style_radius(
+        core,
+        18,
+        0
+    );
+
     lv_obj_set_style_border_width(
         core,
-        2,
+        0,
         0
     );
 
-    lv_obj_set_style_border_color(
-        core,
-        PICO_WHITE,
-        0
+    lv_obj_t* coreTitle = lv_label_create(core);
+
+    lv_label_set_text(
+        coreTitle,
+        "PICO CORE"
     );
 
-    lv_obj_t *coreText = makeLabel(
-        core,
-        "P",
-        &lv_font_montserrat_14,
+    styleLabel(
+        coreTitle,
         PICO_WHITE
     );
 
-    lv_obj_center(coreText);
+    lv_obj_align(
+        coreTitle,
+        LV_ALIGN_CENTER,
+        0,
+        -12
+    );
 
-    lv_obj_t *greeting = lv_obj_create(screen);
+    lv_obj_t* coreSubtitle = lv_label_create(core);
 
-    lv_obj_set_size(
-        greeting, 284, 76
+    lv_label_set_text(
+        coreSubtitle,
+        "Personal Intelligence Assistant"
+    );
+
+    styleLabel(
+        coreSubtitle,
+        PICO_WHITE
     );
 
     lv_obj_align(
-        greeting,
-        LV_ALIGN_TOP_MID,
+        coreSubtitle,
+        LV_ALIGN_CENTER,
         0,
-        72
+        13
     );
 
-    styleGlass(greeting);
-
-    makeLabel(
-        greeting,
-        currentMode == Mode::OWNER
-            ? "Welcome back!"
-            : "Welcome to PICO",
-        &lv_font_montserrat_14,
-        PICO_TEXT
-    );
-
-    lv_obj_t *subtitle = makeLabel(
-        greeting,
-        "Personal AI Assistant",
-        &lv_font_montserrat_14,
-        PICO_MUTED
-    );
-
-    lv_obj_align(
-        subtitle,
-        LV_ALIGN_BOTTOM_LEFT,
-        0,
-        -2
-    );
-
-    struct AppItem {
-        const char *name;
-        const char *symbol;
-        Page page;
-        lv_color_t color;
-    };
-
-    static const AppItem ownerApps[] = {
-        {
+    if (currentMode == Mode::OWNER) {
+        addHomeButton(
+            scroll,
             "AI Assistant",
-            "AI",
             Page::AI_ASSISTANT,
-            PICO_PURPLE
-        },
-        {
-            "Browser",
-            "WEB",
-            Page::BROWSER,
             PICO_BLUE
-        },
-        {
+        );
+
+        addHomeButton(
+            scroll,
+            "Browser",
+            Page::BROWSER,
+            PICO_PURPLE
+        );
+
+        addHomeButton(
+            scroll,
             "3D Models",
-            "3D",
             Page::MODELS,
             PICO_CYAN
-        },
-        {
-            "Games",
-            "PLAY",
-            Page::GAMES,
-            PICO_ORANGE
-        },
-        {
-            "File Manager",
-            "FILE",
-            Page::FILE_MANAGER,
-            PICO_GREEN
-        },
-        {
-            "Study Center",
-            "BOOK",
-            Page::STUDY,
-            PICO_BLUE
-        }
-    };
+        );
 
-    static const AppItem publicApps[] = {
-        {
+        addHomeButton(
+            scroll,
+            "Games",
+            Page::GAMES,
+            PICO_GREEN
+        );
+
+        addHomeButton(
+            scroll,
+            "Study",
+            Page::STUDY,
+            PICO_ORANGE
+        );
+
+        addHomeButton(
+            scroll,
+            "My Files",
+            Page::FILE_MANAGER,
+            PICO_BLUE
+        );
+    } else {
+        addHomeButton(
+            scroll,
             "YouTube",
-            "YT",
             Page::VIDEO_PLAYER,
             PICO_ORANGE
-        },
-        {
+        );
+
+        addHomeButton(
+            scroll,
             "Google",
-            "G",
             Page::BROWSER,
             PICO_BLUE
-        },
-        {
+        );
+
+        addHomeButton(
+            scroll,
             "My Files",
-            "FILE",
             Page::FILE_MANAGER,
             PICO_GREEN
-        }
-    };
-
-    const AppItem *apps =
-        currentMode == Mode::OWNER
-            ? ownerApps
-            : publicApps;
-
-    int appCount =
-        currentMode == Mode::OWNER
-            ? 6
-            : 3;
-
-    for (int i = 0; i < appCount; i++) {
-        int col = i % 2;
-        int row = i / 2;
-
-        lv_obj_t *card = lv_button_create(screen);
-
-        lv_obj_set_size(
-            card, 136, 74
-        );
-
-        lv_obj_set_pos(
-            card,
-            16 + col * 148,
-            158 + row * 82
-        );
-
-        lv_obj_set_style_radius(
-            card, 17, 0
-        );
-
-        lv_obj_set_style_bg_color(
-            card, PICO_WHITE, 0
-        );
-
-        lv_obj_set_style_bg_opa(
-            card, LV_OPA_COVER, 0
-        );
-
-        lv_obj_set_style_border_width(
-            card, 1, 0
-        );
-
-        lv_obj_set_style_border_color(
-            card, PICO_BORDER, 0
-        );
-
-        lv_obj_set_style_shadow_width(
-            card, 8, 0
-        );
-
-        lv_obj_set_style_shadow_color(
-            card,
-            lv_color_hex(0xB8C7DD),
-            0
-        );
-
-        lv_obj_set_style_shadow_opa(
-            card,
-            LV_OPA_20,
-            0
-        );
-
-        lv_obj_t *symbol = makeLabel(
-            card,
-            apps[i].symbol,
-            &lv_font_montserrat_14,
-            apps[i].color
-        );
-
-        lv_obj_align(
-            symbol,
-            LV_ALIGN_TOP_LEFT,
-            4,
-            2
-        );
-
-        lv_obj_t *name = makeLabel(
-            card,
-            apps[i].name,
-            &lv_font_montserrat_14,
-            PICO_TEXT
-        );
-
-        lv_obj_align(
-            name,
-            LV_ALIGN_BOTTOM_LEFT,
-            4,
-            -2
-        );
-
-        lv_obj_add_event_cb(
-            card,
-            navigationEvent,
-            LV_EVENT_CLICKED,
-            (void *)(intptr_t)apps[i].page
         );
     }
 
-    lv_obj_t *bottom = lv_obj_create(screen);
-
-    lv_obj_remove_style_all(bottom);
-
-    lv_obj_set_size(
-        bottom, 284, 44
-    );
-
-    lv_obj_align(
-        bottom,
-        LV_ALIGN_BOTTOM_MID,
-        0,
-        -8
-    );
-
-    lv_obj_t *settings = makeButton(
-        bottom,
-        "SETTINGS",
-        132,
-        40,
-        PICO_BLUE,
+    // Bottom controls
+    addHomeButton(
+        scroll,
+        "Settings",
+        Page::SETTINGS,
         PICO_PURPLE
     );
 
-    lv_obj_align(
-        settings,
-        LV_ALIGN_LEFT_MID,
-        0,
-        0
-    );
-
-    lv_obj_add_event_cb(
-        settings,
-        navigationEvent,
-        LV_EVENT_CLICKED,
-        (void *)(intptr_t)Page::SETTINGS
-    );
-
-    lv_obj_t *network = makeButton(
-        bottom,
-        "NETWORK",
-        132,
-        40,
-        PICO_CYAN,
-        PICO_BLUE
-    );
-
-    lv_obj_align(
-        network,
-        LV_ALIGN_RIGHT_MID,
-        0,
-        0
-    );
-
-    lv_obj_add_event_cb(
-        network,
-        navigationEvent,
-        LV_EVENT_CLICKED,
-        (void *)(intptr_t)Page::NETWORK
+    addHomeButton(
+        scroll,
+        "Network & Internet",
+        Page::NETWORK,
+        PICO_CYAN
     );
 }
 // ============================================================
-// PART 2/5 — SETTINGS, WIFI PAGE AND WIFI EVENTS
+// PART 2/5 — SETTINGS AND NETWORK
 // ============================================================
-
-static const char* getWiFiStatusText() {
-    if (!WiFiManagerPico::isEnabled()) {
-        return "Wi-Fi is OFF";
-    }
-
-    if (WiFiManagerPico::isConnecting()) {
-        return "Connecting...";
-    }
-
-    if (WiFiManagerPico::isConnected()) {
-        return "Connected";
-    }
-
-    return "Not connected";
-}
-
-// ------------------------------------------------------------
-// SETTINGS PAGE
-// ------------------------------------------------------------
-
-static void settingsItemEvent(lv_event_t* e) {
-    Page target = (Page)(intptr_t)lv_event_get_user_data(e);
-    previousPage = currentPage;
-    currentPage = target;
-    renderPage();
-}
 
 static void addSettingsItem(
     lv_obj_t* parent,
@@ -898,40 +600,27 @@ static void addSettingsItem(
     lv_obj_t* card = lv_obj_create(parent);
 
     lv_obj_set_width(card, LV_PCT(100));
-    lv_obj_set_height(card, 66);
-
-    lv_obj_set_style_bg_color(card, PICO_WHITE, 0);
-    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(card, PICO_BORDER, 0);
-    lv_obj_set_style_border_width(card, 1, 0);
-    lv_obj_set_style_radius(card, 14, 0);
-    lv_obj_set_style_pad_all(card, 10, 0);
+    lv_obj_set_height(card, 64);
+    styleCard(card);
 
     lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+
     lv_obj_add_event_cb(
         card,
-        settingsItemEvent,
+        navigationEvent,
         LV_EVENT_CLICKED,
         (void*)(intptr_t)target
     );
 
     lv_obj_t* titleLabel = lv_label_create(card);
     lv_label_set_text(titleLabel, title);
-    lv_obj_set_style_text_color(titleLabel, PICO_TEXT, 0);
-    lv_obj_set_style_text_font(titleLabel, &lv_font_montserrat_14, 0);
+    styleLabel(titleLabel, PICO_TEXT);
     lv_obj_align(titleLabel, LV_ALIGN_TOP_LEFT, 0, 0);
 
-    lv_obj_t* subtitleLabel = lv_label_create(card);
-    lv_label_set_text(subtitleLabel, subtitle);
-    lv_obj_set_style_text_color(subtitleLabel, PICO_MUTED, 0);
-    lv_obj_set_style_text_font(subtitleLabel, &lv_font_montserrat_14, 0);
-    lv_obj_align(subtitleLabel, LV_ALIGN_BOTTOM_LEFT, 0, 0);
-
-    lv_obj_t* arrow = lv_label_create(card);
-    lv_label_set_text(arrow, ">");
-    lv_obj_set_style_text_color(arrow, PICO_BLUE, 0);
-    lv_obj_set_style_text_font(arrow, &lv_font_montserrat_14, 0);
-    lv_obj_align(arrow, LV_ALIGN_RIGHT_MID, -4, 0);
+    lv_obj_t* subLabel = lv_label_create(card);
+    lv_label_set_text(subLabel, subtitle);
+    styleLabel(subLabel, PICO_MUTED);
+    lv_obj_align(subLabel, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 }
 
 static void showSettings() {
@@ -940,86 +629,75 @@ static void showSettings() {
     addAppHeader(scroll, "Settings");
 
     addSettingsItem(
-        scroll,
-        "Network & Internet",
+        scroll, "Network & Internet",
         "Wi-Fi and network settings",
-        Page::WIFI
+        Page::NETWORK
     );
 
     addSettingsItem(
-        scroll,
-        "Connected Devices",
+        scroll, "Connected Devices",
         "Device connection settings",
         Page::BLUETOOTH
     );
 
     addSettingsItem(
-        scroll,
-        "Display",
-        "Brightness and screen options",
-        Page::DISPLAY
+        scroll, "Display",
+        "Screen settings",
+        Page::DISPLAY_SETTINGS
     );
 
     addSettingsItem(
-        scroll,
-        "Sound",
-        "Volume and audio options",
+        scroll, "Sound",
+        "Audio settings",
         Page::SOUND
     );
 
     addSettingsItem(
-        scroll,
-        "Storage",
-        "SD card and storage information",
+        scroll, "Storage",
+        "SD card information",
         Page::STORAGE
     );
 
     addSettingsItem(
-        scroll,
-        "Apps",
-        "Installed apps and permissions",
+        scroll, "Apps",
+        "Installed apps",
         Page::APPS
     );
 
     addSettingsItem(
-        scroll,
-        "Security & Owner",
+        scroll, "Security & Owner",
         "Owner and public mode",
         Page::SECURITY
     );
 
     addSettingsItem(
-        scroll,
-        "Privacy & History",
-        "Privacy and conversation history",
+        scroll, "Privacy & History",
+        "Privacy controls",
         Page::PRIVACY
     );
 
     addSettingsItem(
-        scroll,
-        "Power",
-        "Power and device status",
+        scroll, "Power",
+        "Power information",
         Page::POWER
     );
 
     addSettingsItem(
-        scroll,
-        "System",
-        "System information and updates",
+        scroll, "System",
+        "System information",
         Page::SYSTEM
     );
 
     addSettingsItem(
-        scroll,
-        "About PICO",
-        "PICO device information",
+        scroll, "About PICO",
+        "Device information",
         Page::ABOUT
     );
 }
 
-// ------------------------------------------------------------
-// WIFI EVENT HANDLERS
-// ------------------------------------------------------------
+// ============================================================
+// NETWORK EVENTS
+// ============================================================
 
 static void wifiToggleEvent(lv_event_t* e) {
     (void)e;
@@ -1048,9 +726,25 @@ static void wifiDisconnectEvent(lv_event_t* e) {
     updateWiFiStatus();
 }
 
-// ------------------------------------------------------------
-// WIFI STATUS
-// ------------------------------------------------------------
+// ============================================================
+// NETWORK STATUS
+// ============================================================
+
+static const char* getWiFiStatusText() {
+    if (!WiFiManagerPico::isEnabled()) {
+        return "Wi-Fi is OFF";
+    }
+
+    if (WiFiManagerPico::isConnecting()) {
+        return "Connecting...";
+    }
+
+    if (WiFiManagerPico::isConnected()) {
+        return "Connected";
+    }
+
+    return "Not connected";
+}
 
 static void updateWiFiStatus() {
     if (wifiStatusLabel == nullptr) {
@@ -1063,9 +757,9 @@ static void updateWiFiStatus() {
     );
 }
 
-// ------------------------------------------------------------
-// WIFI PAGE
-// ------------------------------------------------------------
+// ============================================================
+// NETWORK PAGE
+// ============================================================
 
 static void showWiFi() {
     lv_obj_t* scroll = makeScrollPage();
@@ -1073,25 +767,13 @@ static void showWiFi() {
     addAppHeader(scroll, "Network & Internet");
 
     lv_obj_t* statusCard = lv_obj_create(scroll);
-
     lv_obj_set_width(statusCard, LV_PCT(100));
-    lv_obj_set_height(statusCard, 76);
-
-    lv_obj_set_style_bg_color(statusCard, PICO_WHITE, 0);
-    lv_obj_set_style_bg_opa(statusCard, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(statusCard, PICO_BORDER, 0);
-    lv_obj_set_style_border_width(statusCard, 1, 0);
-    lv_obj_set_style_radius(statusCard, 14, 0);
-    lv_obj_set_style_pad_all(statusCard, 12, 0);
+    lv_obj_set_height(statusCard, 66);
+    styleCard(statusCard);
 
     lv_obj_t* statusTitle = lv_label_create(statusCard);
     lv_label_set_text(statusTitle, "Wi-Fi Status");
-    lv_obj_set_style_text_color(statusTitle, PICO_TEXT, 0);
-    lv_obj_set_style_text_font(
-        statusTitle,
-        &lv_font_montserrat_14,
-        0
-    );
+    styleLabel(statusTitle, PICO_MUTED);
     lv_obj_align(statusTitle, LV_ALIGN_TOP_LEFT, 0, 0);
 
     wifiStatusLabel = lv_label_create(statusCard);
@@ -1099,16 +781,7 @@ static void showWiFi() {
         wifiStatusLabel,
         getWiFiStatusText()
     );
-    lv_obj_set_style_text_color(
-        wifiStatusLabel,
-        PICO_BLUE,
-        0
-    );
-    lv_obj_set_style_text_font(
-        wifiStatusLabel,
-        &lv_font_montserrat_14,
-        0
-    );
+    styleLabel(wifiStatusLabel, PICO_BLUE);
     lv_obj_align(
         wifiStatusLabel,
         LV_ALIGN_BOTTOM_LEFT,
@@ -1116,16 +789,12 @@ static void showWiFi() {
         0
     );
 
-    // Wi-Fi ON / OFF button
     lv_obj_t* toggleButton = lv_btn_create(scroll);
     lv_obj_set_width(toggleButton, LV_PCT(100));
-    lv_obj_set_height(toggleButton, 46);
+    lv_obj_set_height(toggleButton, 44);
     lv_obj_set_style_bg_color(
-        toggleButton,
-        PICO_BLUE,
-        0
+        toggleButton, PICO_BLUE, 0
     );
-    lv_obj_set_style_radius(toggleButton, 12, 0);
     lv_obj_add_event_cb(
         toggleButton,
         wifiToggleEvent,
@@ -1135,28 +804,15 @@ static void showWiFi() {
 
     lv_obj_t* toggleLabel = lv_label_create(toggleButton);
     lv_label_set_text(toggleLabel, "Toggle Wi-Fi");
-    lv_obj_set_style_text_color(
-        toggleLabel,
-        PICO_WHITE,
-        0
-    );
-    lv_obj_set_style_text_font(
-        toggleLabel,
-        &lv_font_montserrat_14,
-        0
-    );
+    styleLabel(toggleLabel, PICO_WHITE);
     lv_obj_center(toggleLabel);
 
-    // Scan button
     lv_obj_t* scanButton = lv_btn_create(scroll);
     lv_obj_set_width(scanButton, LV_PCT(100));
-    lv_obj_set_height(scanButton, 46);
+    lv_obj_set_height(scanButton, 44);
     lv_obj_set_style_bg_color(
-        scanButton,
-        PICO_PURPLE,
-        0
+        scanButton, PICO_PURPLE, 0
     );
-    lv_obj_set_style_radius(scanButton, 12, 0);
     lv_obj_add_event_cb(
         scanButton,
         wifiScanEvent,
@@ -1166,28 +822,15 @@ static void showWiFi() {
 
     lv_obj_t* scanLabel = lv_label_create(scanButton);
     lv_label_set_text(scanLabel, "Scan Networks");
-    lv_obj_set_style_text_color(
-        scanLabel,
-        PICO_WHITE,
-        0
-    );
-    lv_obj_set_style_text_font(
-        scanLabel,
-        &lv_font_montserrat_14,
-        0
-    );
+    styleLabel(scanLabel, PICO_WHITE);
     lv_obj_center(scanLabel);
 
-    // Disconnect button
     lv_obj_t* disconnectButton = lv_btn_create(scroll);
     lv_obj_set_width(disconnectButton, LV_PCT(100));
-    lv_obj_set_height(disconnectButton, 46);
+    lv_obj_set_height(disconnectButton, 44);
     lv_obj_set_style_bg_color(
-        disconnectButton,
-        PICO_ORANGE,
-        0
+        disconnectButton, PICO_ORANGE, 0
     );
-    lv_obj_set_style_radius(disconnectButton, 12, 0);
     lv_obj_add_event_cb(
         disconnectButton,
         wifiDisconnectEvent,
@@ -1195,36 +838,16 @@ static void showWiFi() {
         nullptr
     );
 
-    lv_obj_t* disconnectLabel = lv_label_create(disconnectButton);
+    lv_obj_t* disconnectLabel =
+        lv_label_create(disconnectButton);
+
     lv_label_set_text(disconnectLabel, "Disconnect");
-    lv_obj_set_style_text_color(
-        disconnectLabel,
-        PICO_WHITE,
-        0
-    );
-    lv_obj_set_style_text_font(
-        disconnectLabel,
-        &lv_font_montserrat_14,
-        0
-    );
+    styleLabel(disconnectLabel, PICO_WHITE);
     lv_obj_center(disconnectLabel);
 
-    // Available networks heading
-    lv_obj_t* networkHeading = lv_label_create(scroll);
-    lv_label_set_text(
-        networkHeading,
-        "Available Networks"
-    );
-    lv_obj_set_style_text_color(
-        networkHeading,
-        PICO_TEXT,
-        0
-    );
-    lv_obj_set_style_text_font(
-        networkHeading,
-        &lv_font_montserrat_14,
-        0
-    );
+    lv_obj_t* heading = lv_label_create(scroll);
+    lv_label_set_text(heading, "Available Networks");
+    styleLabel(heading, PICO_TEXT);
 
     networkList = lv_obj_create(scroll);
     lv_obj_set_width(networkList, LV_PCT(100));
@@ -1234,26 +857,16 @@ static void showWiFi() {
         networkList,
         LV_FLEX_FLOW_COLUMN
     );
-    lv_obj_set_style_pad_all(networkList, 6, 0);
+
+    lv_obj_set_style_pad_all(networkList, 4, 0);
     lv_obj_set_style_pad_row(networkList, 6, 0);
     lv_obj_set_style_bg_opa(
-        networkList,
-        LV_OPA_TRANSP,
-        0
+        networkList, LV_OPA_TRANSP, 0
     );
-    lv_obj_set_style_border_width(
-        networkList,
-        0,
-        0
-    );
+    lv_obj_set_style_border_width(networkList, 0, 0);
 
     updateNetworkList();
-    updateWiFiStatus();
 }
-
-// ------------------------------------------------------------
-// NETWORK LIST
-// ------------------------------------------------------------
 
 static void updateNetworkList() {
     if (networkList == nullptr) {
@@ -1265,21 +878,12 @@ static void updateNetworkList() {
     int count = WiFiManagerPico::getNetworkCount();
 
     if (count <= 0) {
-        lv_obj_t* emptyLabel = lv_label_create(networkList);
+        lv_obj_t* label = lv_label_create(networkList);
         lv_label_set_text(
-            emptyLabel,
-            "No networks found. Tap Scan Networks."
+            label,
+            "No networks found. Scan again."
         );
-        lv_obj_set_style_text_color(
-            emptyLabel,
-            PICO_MUTED,
-            0
-        );
-        lv_obj_set_style_text_font(
-            emptyLabel,
-            &lv_font_montserrat_14,
-            0
-        );
+        styleLabel(label, PICO_MUTED);
         return;
     }
 
@@ -1290,95 +894,30 @@ static void updateNetworkList() {
         int rssi =
             WiFiManagerPico::getNetworkRSSI(i);
 
-        lv_obj_t* item = lv_obj_create(networkList);
-
-        lv_obj_set_width(item, LV_PCT(100));
-        lv_obj_set_height(item, 48);
-
-        lv_obj_set_style_bg_color(
-            item,
-            PICO_WHITE,
-            0
-        );
-        lv_obj_set_style_bg_opa(
-            item,
-            LV_OPA_COVER,
-            0
-        );
-        lv_obj_set_style_border_color(
-            item,
-            PICO_BORDER,
-            0
-        );
-        lv_obj_set_style_border_width(
-            item,
-            1,
-            0
-        );
-        lv_obj_set_style_radius(
-            item,
-            10,
-            0
-        );
-        lv_obj_set_style_pad_all(
-            item,
-            8,
-            0
-        );
-
-        char networkText[100];
+        char text[100];
 
         snprintf(
-            networkText,
-            sizeof(networkText),
+            text,
+            sizeof(text),
             "%s  (%d dBm)",
             ssid ? ssid : "Unknown",
             rssi
         );
 
-        lv_obj_t* label = lv_label_create(item);
-        lv_label_set_text(label, networkText);
-        lv_obj_set_style_text_color(
-            label,
-            PICO_TEXT,
-            0
-        );
-        lv_obj_set_style_text_font(
-            label,
-            &lv_font_montserrat_14,
-            0
-        );
-        lv_obj_align(
-            label,
-            LV_ALIGN_LEFT_MID,
-            0,
-            0
-        );
-    }
-}
-// ============================================================
-// PART 3/5 — PAGE SYSTEM AND FILE MANAGER
-// ============================================================
+        lv_obj_t* item = lv_obj_create(networkList);
+        lv_obj_set_width(item, LV_PCT(100));
+        lv_obj_set_height(item, 42);
+        styleCard(item);
 
-static const char* getPageTitle(Page page) {
-    switch (page) {
-        case Page::HOME:         return "Home";
-        case Page::SETTINGS:     return "Settings";
-        case Page::WIFI:         return "Network & Internet";
-        case Page::BLUETOOTH:    return "Connected Devices";
-        case Page::DISPLAY:      return "Display";
-        case Page::SOUND:        return "Sound";
-        case Page::STORAGE:      return "Storage";
-        case Page::FILE_MANAGER: return "My Files";
-        case Page::APPS:         return "Apps";
-        case Page::SECURITY:     return "Security & Owner";
-        case Page::PRIVACY:      return "Privacy & History";
-        case Page::POWER:        return "Power";
-        case Page::SYSTEM:       return "System";
-        case Page::ABOUT:        return "About PICO";
-        default:                 return "PICO";
+        lv_obj_t* label = lv_label_create(item);
+        lv_label_set_text(label, text);
+        styleLabel(label, PICO_TEXT);
+        lv_obj_center(label);
     }
 }
+// ============================================================
+// PART 3/5 — PAGE CONTENT AND STORAGE
+// ============================================================
 
 static void addInfoCard(
     lv_obj_t* parent,
@@ -1388,142 +927,128 @@ static void addInfoCard(
     lv_obj_t* card = lv_obj_create(parent);
 
     lv_obj_set_width(card, LV_PCT(100));
-    lv_obj_set_height(card, 64);
-
-    lv_obj_set_style_bg_color(card, PICO_WHITE, 0);
-    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(card, PICO_BORDER, 0);
-    lv_obj_set_style_border_width(card, 1, 0);
-    lv_obj_set_style_radius(card, 12, 0);
-    lv_obj_set_style_pad_all(card, 10, 0);
+    lv_obj_set_height(card, 66);
+    styleCard(card);
 
     lv_obj_t* titleLabel = lv_label_create(card);
     lv_label_set_text(titleLabel, title);
-    lv_obj_set_style_text_color(titleLabel, PICO_MUTED, 0);
-    lv_obj_set_style_text_font(
-        titleLabel,
-        &lv_font_montserrat_14,
-        0
-    );
+    styleLabel(titleLabel, PICO_MUTED);
     lv_obj_align(titleLabel, LV_ALIGN_TOP_LEFT, 0, 0);
 
     lv_obj_t* valueLabel = lv_label_create(card);
     lv_label_set_text(valueLabel, value);
-    lv_obj_set_style_text_color(valueLabel, PICO_TEXT, 0);
-    lv_obj_set_style_text_font(
-        valueLabel,
-        &lv_font_montserrat_14,
-        0
-    );
+    styleLabel(valueLabel, PICO_TEXT);
     lv_obj_align(valueLabel, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 }
 
-// ------------------------------------------------------------
-// HOME AND MODE EVENTS
-// ------------------------------------------------------------
-
-static void ownerModeEvent(lv_event_t* e) {
-    (void)e;
-    currentMode = Mode::OWNER;
-    currentPage = Page::HOME;
-    renderPage();
+static const char* getPageTitle(Page page) {
+    switch (page) {
+        case Page::HOME: return "Home";
+        case Page::SETTINGS: return "Settings";
+        case Page::NETWORK: return "Network & Internet";
+        case Page::DISPLAY_SETTINGS: return "Display";
+        case Page::SOUND: return "Sound";
+        case Page::STORAGE: return "Storage";
+        case Page::APPS: return "Apps";
+        case Page::SECURITY: return "Security";
+        case Page::PRIVACY: return "Privacy";
+        case Page::POWER: return "Power";
+        case Page::SYSTEM: return "System";
+        case Page::ABOUT: return "About PICO";
+        case Page::AI_ASSISTANT: return "AI Assistant";
+        case Page::BROWSER: return "Browser";
+        case Page::FILE_MANAGER: return "My Files";
+        case Page::GALLERY: return "Gallery";
+        case Page::VIDEO_PLAYER: return "Video Player";
+        case Page::MUSIC_PLAYER: return "Music Player";
+        case Page::GAMES: return "Games";
+        case Page::MODELS: return "3D Models";
+        case Page::STUDY: return "Study";
+        case Page::NOTES: return "Notes";
+        case Page::CALCULATOR: return "Calculator";
+        case Page::CALENDAR: return "Calendar";
+        case Page::CLOCK: return "Clock";
+        case Page::WEATHER: return "Weather";
+        case Page::BLUETOOTH: return "Connected Devices";
+        case Page::PHONE_LINK: return "Phone Link";
+        default: return "PICO";
+    }
 }
 
-static void publicModeEvent(lv_event_t* e) {
-    (void)e;
-    currentMode = Mode::PUBLIC;
-    currentPage = Page::HOME;
-    renderPage();
-}
-
-// ------------------------------------------------------------
+// ============================================================
 // GENERIC PAGE
-// ------------------------------------------------------------
+// ============================================================
 
 static void showGenericPage(Page page) {
     lv_obj_t* scroll = makeScrollPage();
 
-    addAppHeader(scroll, getPageTitle(page));
+    addAppHeader(
+        scroll,
+        getPageTitle(page)
+    );
 
     switch (page) {
 
-        case Page::BLUETOOTH: {
+        case Page::BLUETOOTH:
             addInfoCard(
                 scroll,
                 "Connected Devices",
-                "Device connection support is not active yet."
+                "Device connection support is being prepared."
             );
-
             addInfoCard(
                 scroll,
                 "Status",
-                "No external device connected."
+                "No device connected."
             );
             break;
-        }
 
-        case Page::DISPLAY: {
+        case Page::DISPLAY_SETTINGS:
             addInfoCard(
                 scroll,
                 "Display",
-                "Screen settings"
+                "320 x 480 touchscreen"
             );
-
             addInfoCard(
                 scroll,
                 "Brightness",
-                "Brightness control will be enabled after hardware testing."
+                "Brightness control requires backlight integration."
             );
-
             addInfoCard(
                 scroll,
                 "Screen",
-                "320 x 480"
+                "Display controls are not active yet."
             );
             break;
-        }
 
-        case Page::SOUND: {
+        case Page::SOUND:
             addInfoCard(
                 scroll,
-                "Sound System",
-                "Audio hardware is not installed."
+                "Audio System",
+                "Speaker is not installed."
             );
-
-            addInfoCard(
-                scroll,
-                "Volume",
-                "Volume control will be enabled after speaker installation."
-            );
-
             addInfoCard(
                 scroll,
                 "Microphone",
-                "Not installed"
+                "Microphone is not installed."
             );
-
             addInfoCard(
                 scroll,
-                "Speaker",
-                "Not installed"
+                "Volume",
+                "Volume control will be added after audio hardware setup."
             );
             break;
-        }
 
         case Page::STORAGE: {
             PicoStorage::StorageInfo info = {};
 
-            bool available =
-                PicoStorage::getStorageInfo(info);
-
-            if (available && info.ready) {
-                char totalText[48];
-                char usedText[48];
-                char freeText[48];
+            if (PicoStorage::getStorageInfo(info) && info.ready) {
+                char total[48];
+                char used[48];
+                char freeSpace[48];
 
                 snprintf(
-                    totalText,
-                    sizeof(totalText),
+                    total,
+                    sizeof(total),
                     "%llu MB",
                     (unsigned long long)(
                         info.totalBytes / (1024ULL * 1024ULL)
@@ -1531,8 +1056,8 @@ static void showGenericPage(Page page) {
                 );
 
                 snprintf(
-                    usedText,
-                    sizeof(usedText),
+                    used,
+                    sizeof(used),
                     "%llu MB",
                     (unsigned long long)(
                         info.usedBytes / (1024ULL * 1024ULL)
@@ -1540,8 +1065,8 @@ static void showGenericPage(Page page) {
                 );
 
                 snprintf(
-                    freeText,
-                    sizeof(freeText),
+                    freeSpace,
+                    sizeof(freeSpace),
                     "%llu MB",
                     (unsigned long long)(
                         info.freeBytes / (1024ULL * 1024ULL)
@@ -1549,9 +1074,9 @@ static void showGenericPage(Page page) {
                 );
 
                 addInfoCard(scroll, "SD Card", "Ready");
-                addInfoCard(scroll, "Total Storage", totalText);
-                addInfoCard(scroll, "Used Storage", usedText);
-                addInfoCard(scroll, "Free Storage", freeText);
+                addInfoCard(scroll, "Total", total);
+                addInfoCard(scroll, "Used", used);
+                addInfoCard(scroll, "Free", freeSpace);
             } else {
                 addInfoCard(
                     scroll,
@@ -1559,42 +1084,176 @@ static void showGenericPage(Page page) {
                     "Not available"
                 );
             }
-
-            addInfoCard(
-                scroll,
-                "File Manager",
-                "Open My Files to manage files."
-            );
             break;
         }
 
-        case Page::FILE_MANAGER: {
+        case Page::FILE_MANAGER:
             PicoFileManager::show(scroll);
             break;
-        }
 
-        default: {
+        case Page::AI_ASSISTANT:
+            addInfoCard(
+                scroll,
+                "PICO Assistant",
+                "AI service integration is being prepared."
+            );
+            addInfoCard(
+                scroll,
+                "Voice",
+                "Microphone and speaker are not installed."
+            );
+            break;
+
+        case Page::BROWSER:
+            addInfoCard(
+                scroll,
+                "Browser",
+                "Online browser integration is not active yet."
+            );
+            break;
+
+        case Page::GALLERY:
+            addInfoCard(
+                scroll,
+                "Gallery",
+                "Image browsing will be connected to SD storage."
+            );
+            break;
+
+        case Page::VIDEO_PLAYER:
+            addInfoCard(
+                scroll,
+                "Video Player",
+                "Video playback is not active yet."
+            );
+            break;
+
+        case Page::MUSIC_PLAYER:
+            addInfoCard(
+                scroll,
+                "Music Player",
+                "Audio playback requires speaker hardware."
+            );
+            break;
+
+        case Page::GAMES:
+            addInfoCard(
+                scroll,
+                "Games",
+                "PICO games will be added here."
+            );
+            break;
+
+        case Page::MODELS:
+            addInfoCard(
+                scroll,
+                "3D Models",
+                "3D model viewer is being prepared."
+            );
+            break;
+
+        case Page::STUDY:
+            addInfoCard(
+                scroll,
+                "Study",
+                "Offline study materials will be available here."
+            );
+            break;
+
+        case Page::NOTES:
+            addInfoCard(
+                scroll,
+                "Notes",
+                "PICO notes feature is being prepared."
+            );
+            break;
+
+        case Page::CALCULATOR:
+            addInfoCard(
+                scroll,
+                "Calculator",
+                "Calculator feature is being prepared."
+            );
+            break;
+
+        case Page::CALENDAR:
+            addInfoCard(
+                scroll,
+                "Calendar",
+                "Calendar feature is being prepared."
+            );
+            break;
+
+        case Page::CLOCK:
+            addInfoCard(
+                scroll,
+                "Clock",
+                "Clock feature is being prepared."
+            );
+            break;
+
+        case Page::WEATHER:
+            addInfoCard(
+                scroll,
+                "Weather",
+                "Weather requires an internet connection."
+            );
+            break;
+
+        case Page::PHONE_LINK:
+            addInfoCard(
+                scroll,
+                "Phone Link",
+                "Phone connection is not configured yet."
+            );
+            break;
+
+        default:
             addInfoCard(
                 scroll,
                 "PICO",
-                "This page is being prepared."
+                "This feature is being prepared."
             );
             break;
-        }
     }
 }
 // ============================================================
-// PART 4/5 — REMAINING SETTINGS PAGES AND PAGE RENDERING
+// PART 4/5 — SECURITY, MODE AND PAGE RENDERING
+// ============================================================
+
+static void ownerModeEvent(lv_event_t* e) {
+    (void)e;
+
+    currentMode = Mode::OWNER;
+    currentPage = Page::HOME;
+
+    renderPage(currentPage);
+}
+
+static void publicModeEvent(lv_event_t* e) {
+    (void)e;
+
+    currentMode = Mode::PUBLIC;
+    currentPage = Page::HOME;
+
+    renderPage(currentPage);
+}
+
+// ============================================================
+// REMAINING SETTINGS PAGES
 // ============================================================
 
 static void showRemainingPage(Page page) {
     lv_obj_t* scroll = makeScrollPage();
 
-    addAppHeader(scroll, getPageTitle(page));
+    addAppHeader(
+        scroll,
+        getPageTitle(page)
+    );
 
     switch (page) {
 
-        case Page::APPS: {
+        case Page::APPS:
             addInfoCard(
                 scroll,
                 "Installed Apps",
@@ -1604,7 +1263,7 @@ static void showRemainingPage(Page page) {
             addInfoCard(
                 scroll,
                 "App Storage",
-                "Apps will use SD card storage where supported."
+                "SD card storage will be used where supported."
             );
 
             addInfoCard(
@@ -1613,7 +1272,6 @@ static void showRemainingPage(Page page) {
                 "App permissions will be managed here."
             );
             break;
-        }
 
         case Page::SECURITY: {
             addInfoCard(
@@ -1628,11 +1286,8 @@ static void showRemainingPage(Page page) {
             lv_obj_set_width(ownerButton, LV_PCT(100));
             lv_obj_set_height(ownerButton, 46);
             lv_obj_set_style_bg_color(
-                ownerButton,
-                PICO_BLUE,
-                0
+                ownerButton, PICO_BLUE, 0
             );
-            lv_obj_set_style_radius(ownerButton, 12, 0);
             lv_obj_add_event_cb(
                 ownerButton,
                 ownerModeEvent,
@@ -1640,29 +1295,19 @@ static void showRemainingPage(Page page) {
                 nullptr
             );
 
-            lv_obj_t* ownerLabel = lv_label_create(ownerButton);
+            lv_obj_t* ownerLabel =
+                lv_label_create(ownerButton);
+
             lv_label_set_text(ownerLabel, "Owner Mode");
-            lv_obj_set_style_text_color(
-                ownerLabel,
-                PICO_WHITE,
-                0
-            );
-            lv_obj_set_style_text_font(
-                ownerLabel,
-                &lv_font_montserrat_14,
-                0
-            );
+            styleLabel(ownerLabel, PICO_WHITE);
             lv_obj_center(ownerLabel);
 
             lv_obj_t* publicButton = lv_btn_create(scroll);
             lv_obj_set_width(publicButton, LV_PCT(100));
             lv_obj_set_height(publicButton, 46);
             lv_obj_set_style_bg_color(
-                publicButton,
-                PICO_PURPLE,
-                0
+                publicButton, PICO_PURPLE, 0
             );
-            lv_obj_set_style_radius(publicButton, 12, 0);
             lv_obj_add_event_cb(
                 publicButton,
                 publicModeEvent,
@@ -1670,53 +1315,45 @@ static void showRemainingPage(Page page) {
                 nullptr
             );
 
-            lv_obj_t* publicLabel = lv_label_create(publicButton);
+            lv_obj_t* publicLabel =
+                lv_label_create(publicButton);
+
             lv_label_set_text(publicLabel, "Public Mode");
-            lv_obj_set_style_text_color(
-                publicLabel,
-                PICO_WHITE,
-                0
-            );
-            lv_obj_set_style_text_font(
-                publicLabel,
-                &lv_font_montserrat_14,
-                0
-            );
+            styleLabel(publicLabel, PICO_WHITE);
             lv_obj_center(publicLabel);
 
             addInfoCard(
                 scroll,
                 "Voice Recognition",
-                "Owner voice recognition is not configured yet."
+                "Owner voice recognition is not configured."
             );
             break;
         }
 
-        case Page::PRIVACY: {
+        case Page::PRIVACY:
             addInfoCard(
                 scroll,
                 "Conversation History",
-                "History storage is managed separately."
+                "History storage integration is being prepared."
             );
 
             addInfoCard(
                 scroll,
                 "Permissions",
-                "PICO should request permission before important actions."
+                "Important actions should request permission."
             );
 
             addInfoCard(
                 scroll,
                 "Privacy",
-                "Privacy controls will be expanded in a later update."
+                "Privacy controls will be expanded later."
             );
             break;
-        }
 
-        case Page::POWER: {
+        case Page::POWER:
             addInfoCard(
                 scroll,
-                "Power",
+                "Power Source",
                 "External power supply"
             );
 
@@ -1729,22 +1366,15 @@ static void showRemainingPage(Page page) {
             addInfoCard(
                 scroll,
                 "Power Management",
-                "Power controls will be added after hardware testing."
+                "Power controls are not active yet."
             );
             break;
-        }
 
-        case Page::SYSTEM: {
+        case Page::SYSTEM:
             addInfoCard(
                 scroll,
                 "Device",
                 "YEASIN AI POCKET"
-            );
-
-            addInfoCard(
-                scroll,
-                "Assistant",
-                "PICO"
             );
 
             addInfoCard(
@@ -1759,9 +1389,8 @@ static void showRemainingPage(Page page) {
                 "PICO Firmware"
             );
             break;
-        }
 
-        case Page::ABOUT: {
+        case Page::ABOUT:
             addInfoCard(
                 scroll,
                 "PICO",
@@ -1779,39 +1408,31 @@ static void showRemainingPage(Page page) {
                 "Hardware",
                 "ESP32-S3 Touch Display"
             );
-
-            addInfoCard(
-                scroll,
-                "Project",
-                "Modular pocket AI assistant"
-            );
             break;
-        }
 
-        default: {
+        default:
             addInfoCard(
                 scroll,
                 "PICO",
-                "This feature is not available yet."
+                "This page is being prepared."
             );
             break;
-        }
     }
 }
 
-// ------------------------------------------------------------
+// ============================================================
 // MAIN PAGE RENDERER
-// ------------------------------------------------------------
+// ============================================================
 
-static void renderPage() {
-    if (!displayReady || lv_scr_act() == nullptr) {
+static void renderPage(Page page) {
+    if (!displayReady) {
         return;
     }
 
-    wifiStatusLabel = nullptr;
     networkList = nullptr;
+    wifiStatusLabel = nullptr;
 
-    switch (currentPage) {
+    switch (page) {
 
         case Page::HOME:
             showHome();
@@ -1821,16 +1442,8 @@ static void renderPage() {
             showSettings();
             break;
 
-        case Page::WIFI:
+        case Page::NETWORK:
             showWiFi();
-            break;
-
-        case Page::BLUETOOTH:
-        case Page::DISPLAY:
-        case Page::SOUND:
-        case Page::STORAGE:
-        case Page::FILE_MANAGER:
-            showGenericPage(currentPage);
             break;
 
         case Page::APPS:
@@ -1839,20 +1452,22 @@ static void renderPage() {
         case Page::POWER:
         case Page::SYSTEM:
         case Page::ABOUT:
-            showRemainingPage(currentPage);
+            showRemainingPage(page);
             break;
 
         default:
-            showHome();
-            currentPage = Page::HOME;
+            showGenericPage(page);
             break;
     }
 }
 // ============================================================
-// PART 5/5 — DISPLAY, LVGL AND PICO INITIALIZATION
+// PART 5/5 — DISPLAY AND LVGL INITIALIZATION
 // ============================================================
 
-// LVGL display flush callback
+// ------------------------------------------------------------
+// DISPLAY FLUSH CALLBACK
+// ------------------------------------------------------------
+
 static void picoDisplayFlush(
     lv_display_t* display,
     const lv_area_t* area,
@@ -1863,8 +1478,11 @@ static void picoDisplayFlush(
         return;
     }
 
-    int32_t width = area->x2 - area->x1 + 1;
-    int32_t height = area->y2 - area->y1 + 1;
+    int32_t width =
+        area->x2 - area->x1 + 1;
+
+    int32_t height =
+        area->y2 - area->y1 + 1;
 
     canvas->draw16bitRGBBitmap(
         area->x1,
@@ -1880,60 +1498,7 @@ static void picoDisplayFlush(
 }
 
 // ------------------------------------------------------------
-// LVGL INITIALIZATION
-// ------------------------------------------------------------
-
-static bool initializeLVGL() {
-    lv_init();
-
-    drawBuffer = (lv_color_t*)heap_caps_malloc(
-        SCREEN_W * BUFFER_LINES * sizeof(lv_color_t),
-        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT
-    );
-
-    if (drawBuffer == nullptr) {
-        drawBuffer = (lv_color_t*)heap_caps_malloc(
-            SCREEN_W * BUFFER_LINES * sizeof(lv_color_t),
-            MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT
-        );
-    }
-
-    if (drawBuffer == nullptr) {
-        return false;
-    }
-
-    lvDisplay = lv_display_create(
-        SCREEN_W,
-        SCREEN_H
-    );
-
-    if (lvDisplay == nullptr) {
-        return false;
-    }
-
-    lv_display_set_color_format(
-        lvDisplay,
-        LV_COLOR_FORMAT_RGB565
-    );
-
-    lv_display_set_flush_cb(
-        lvDisplay,
-        picoDisplayFlush
-    );
-
-    lv_display_set_buffers(
-        lvDisplay,
-        drawBuffer,
-        nullptr,
-        SCREEN_W * BUFFER_LINES * sizeof(lv_color_t),
-        LV_DISPLAY_RENDER_MODE_PARTIAL
-    );
-
-    return true;
-}
-
-// ------------------------------------------------------------
-// DISPLAY STARTUP
+// DISPLAY INITIALIZATION
 // ------------------------------------------------------------
 
 static bool initializeDisplay() {
@@ -1990,14 +1555,72 @@ static bool initializeDisplay() {
 }
 
 // ------------------------------------------------------------
-// PICO BEGIN
+// LVGL INITIALIZATION
+// ------------------------------------------------------------
+
+static bool initializeLVGL() {
+    lv_init();
+
+    const size_t bufferSize =
+        SCREEN_W *
+        BUFFER_LINES *
+        sizeof(uint16_t);
+
+    drawBuffer = (uint16_t*)heap_caps_malloc(
+        bufferSize,
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT
+    );
+
+    if (drawBuffer == nullptr) {
+        drawBuffer = (uint16_t*)heap_caps_malloc(
+            bufferSize,
+            MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT
+        );
+    }
+
+    if (drawBuffer == nullptr) {
+        return false;
+    }
+
+    lvDisplay = lv_display_create(
+        SCREEN_W,
+        SCREEN_H
+    );
+
+    if (lvDisplay == nullptr) {
+        return false;
+    }
+
+    lv_display_set_color_format(
+        lvDisplay,
+        LV_COLOR_FORMAT_RGB565
+    );
+
+    lv_display_set_flush_cb(
+        lvDisplay,
+        picoDisplayFlush
+    );
+
+    lv_display_set_buffers(
+        lvDisplay,
+        drawBuffer,
+        nullptr,
+        bufferSize,
+        LV_DISPLAY_RENDER_MODE_PARTIAL
+    );
+
+    return true;
+}
+
+// ------------------------------------------------------------
+// PUBLIC BEGIN
 // ------------------------------------------------------------
 
 void begin() {
     Serial.println();
-    Serial.println("================================");
-    Serial.println("       PICO INITIALIZING");
-    Serial.println("================================");
+    Serial.println("==============================");
+    Serial.println("      PICO INITIALIZING");
+    Serial.println("==============================");
 
     displayReady = false;
     touchReady = false;
@@ -2007,18 +1630,26 @@ void begin() {
     previousPage = Page::HOME;
 
     if (!initializeDisplay()) {
-        Serial.println("[PICO] Display initialization failed.");
+        Serial.println(
+            "[PICO] Display initialization failed"
+        );
         return;
     }
 
-    Serial.println("[PICO] Display initialized.");
+    Serial.println(
+        "[PICO] Display initialized"
+    );
 
     if (!initializeLVGL()) {
-        Serial.println("[PICO] LVGL initialization failed.");
+        Serial.println(
+            "[PICO] LVGL initialization failed"
+        );
         return;
     }
 
-    Serial.println("[PICO] LVGL initialized.");
+    Serial.println(
+        "[PICO] LVGL initialized"
+    );
 
     displayReady = true;
 
@@ -2036,13 +1667,15 @@ void begin() {
         0
     );
 
-    renderPage();
+    renderPage(currentPage);
 
-    Serial.println("[PICO] UI initialized.");
+    Serial.println(
+        "[PICO] UI initialization complete"
+    );
 }
 
 // ------------------------------------------------------------
-// PICO UPDATE LOOP
+// PUBLIC UPDATE
 // ------------------------------------------------------------
 
 void update() {
@@ -2052,12 +1685,10 @@ void update() {
 
     lv_timer_handler();
 
-    static unsigned long lastStatusUpdate = 0;
+    if (millis() - lastUpdate >= 2000) {
+        lastUpdate = millis();
 
-    if (millis() - lastStatusUpdate >= 2000) {
-        lastStatusUpdate = millis();
-
-        if (currentPage == Page::WIFI) {
+        if (currentPage == Page::NETWORK) {
             updateWiFiStatus();
         }
     }
@@ -2076,12 +1707,49 @@ void setMode(Mode mode) {
     currentPage = Page::HOME;
 
     if (displayReady) {
-        renderPage();
+        renderPage(currentPage);
     }
 }
 
 Mode getMode() {
     return currentMode;
+}
+
+// ------------------------------------------------------------
+// PAGE CONTROL
+// ------------------------------------------------------------
+
+void openPage(Page page) {
+    previousPage = currentPage;
+    currentPage = page;
+
+    if (displayReady) {
+        renderPage(currentPage);
+    }
+}
+
+Page getCurrentPage() {
+    return currentPage;
+}
+
+void goHome() {
+    previousPage = currentPage;
+    currentPage = Page::HOME;
+
+    if (displayReady) {
+        renderPage(currentPage);
+    }
+}
+
+void goBack() {
+    Page oldPage = currentPage;
+
+    currentPage = previousPage;
+    previousPage = oldPage;
+
+    if (displayReady) {
+        renderPage(currentPage);
+    }
 }
 
 } // namespace PicoUI
