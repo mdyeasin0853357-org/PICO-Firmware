@@ -367,7 +367,7 @@ static void showHome() {
 
     lv_obj_set_style_text_font(
         coreText,
-        &lv_font_montserrat_20,
+        &lv_font_montserrat_14,
         0
     );
 
