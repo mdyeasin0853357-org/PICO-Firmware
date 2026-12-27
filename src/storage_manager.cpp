@@ -180,13 +180,16 @@ bool fileExists(const char* path) {
   return SD.exists(path);
 }
 
+
 bool readTextFile(
   const char* path,
   String &content
 ) {
   content = "";
 
-  if (!ensureReady() || !validPath(path)) return false;
+  if (!ensureReady() || !validPath(path)) {
+    return false;
+  }
 
   File file = SD.open(path, FILE_READ);
 
@@ -203,9 +206,14 @@ bool readTextFile(
     return false;
   }
 
-  content.reserve(fileSize + 1);
+  if (!content.reserve(fileSize + 1)) {
+    file.close();
+    Serial.println("[SD] Not enough memory to read file.");
+    return false;
+  }
 
   char buffer[256];
+  bool success = true;
 
   while (file.available()) {
     size_t bytesRead = file.read(
@@ -213,15 +221,29 @@ bool readTextFile(
       sizeof(buffer)
     );
 
-    if (bytesRead == 0) break;
+    if (bytesRead == 0) {
+      success = false;
+      break;
+    }
 
+    size_t previousLength = content.length();
     content.concat(buffer, bytesRead);
+
+    if (content.length() != previousLength + bytesRead) {
+      success = false;
+      break;
+    }
   }
 
-  bool success = !file.getWriteError();
   file.close();
 
-  return success;
+  if (!success || content.length() != fileSize) {
+    content = "";
+    Serial.println("[SD] File read verification failed.");
+    return false;
+  }
+
+  return true;
 }
 
 bool writeTextFile(
