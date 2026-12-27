@@ -511,7 +511,7 @@ static void showHome() {
             card,
             names[i],
             &lv_font_montserrat_14,
-            WHITE
+            PICO_WHITE
         );
 
         lv_obj_align(
