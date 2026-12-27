@@ -777,7 +777,7 @@ static void showWiFi() {
         screen,
         "Wi-Fi Manager",
         &lv_font_montserrat_14,
-        WHITE
+        PICO_WHITE
     );
 
     lv_obj_align(
