@@ -385,7 +385,7 @@ static void showHome() {
         greeting,
         "Hello! Welcome to PICO",
         &lv_font_montserrat_14,
-        PICO_WHITE,
+        PICO_WHITE
     );
 
     lv_obj_align(
