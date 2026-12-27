@@ -873,7 +873,130 @@ static void showWiFi() {
         PicoTheme::purple(),
         PicoTheme::blue()
     );
-    
+        lv_obj_align(
+        scanButton,
+        LV_ALIGN_TOP_RIGHT,
+        -18,
+        170
+    );
+
+    lv_obj_add_event_cb(
+        scanButton,
+        [](lv_event_t *e) {
+            (void)e;
+
+            if (!WiFiManagerPico::isEnabled()) {
+                if (wifiStatusLabel) {
+                    lv_label_set_text(
+                        wifiStatusLabel,
+                        "Wi-Fi is OFF. Turn it ON first."
+                    );
+                }
+                return;
+            }
+
+            if (wifiStatusLabel) {
+                lv_label_set_text(
+                    wifiStatusLabel,
+                    "Scanning nearby networks..."
+                );
+            }
+
+            int count = WiFiManagerPico::scan();
+
+            if (wifiStatusLabel) {
+                char message[64];
+                snprintf(
+                    message,
+                    sizeof(message),
+                    "Scan complete: %d networks found.",
+                    count
+                );
+                lv_label_set_text(wifiStatusLabel, message);
+            }
+
+            updateNetworkList();
+        },
+        LV_EVENT_CLICKED,
+        nullptr
+    );
+
+    // Nearby networks heading
+    lv_obj_t *networkTitle = makeLabel(
+        screen,
+        "Available Networks",
+        &lv_font_montserrat_16,
+        PicoTheme::textPrimary()
+    );
+
+    lv_obj_align(
+        networkTitle,
+        LV_ALIGN_TOP_LEFT,
+        18,
+        225
+    );
+
+    // Network list container
+    networkList = lv_obj_create(screen);
+
+    lv_obj_set_size(networkList, 284, 185);
+    lv_obj_align(
+        networkList,
+        LV_ALIGN_TOP_MID,
+        0,
+        255
+    );
+
+    lv_obj_set_style_bg_color(
+        networkList,
+        PicoTheme::card(),
+        0
+    );
+    lv_obj_set_style_bg_opa(
+        networkList,
+        LV_OPA_COVER,
+        0
+    );
+    lv_obj_set_style_radius(networkList, 16, 0);
+    lv_obj_set_style_border_color(
+        networkList,
+        PicoTheme::border(),
+        0
+    );
+    lv_obj_set_style_border_width(networkList, 1, 0);
+    lv_obj_set_style_pad_all(networkList, 8, 0);
+    lv_obj_set_style_pad_row(networkList, 6, 0);
+    lv_obj_set_flex_flow(
+        networkList,
+        LV_FLEX_FLOW_COLUMN
+    );
+
+    updateNetworkList();
+
+    // Initial Wi-Fi status
+    if (wifiStatusLabel) {
+        if (WiFiManagerPico::isConnected()) {
+            String status =
+                "Connected: " + WiFiManagerPico::getSSID() +
+                "\nIP: " + WiFiManagerPico::getIP();
+
+            lv_label_set_text(
+                wifiStatusLabel,
+                status.c_str()
+            );
+        } else if (WiFiManagerPico::isEnabled()) {
+            lv_label_set_text(
+                wifiStatusLabel,
+                "Wi-Fi ON - Not connected"
+            );
+        } else {
+            lv_label_set_text(
+                wifiStatusLabel,
+                "Wi-Fi is OFF"
+            );
+        }
+    }
+}
 // --------------------------------------------------
 // PUBLIC API
 // --------------------------------------------------
