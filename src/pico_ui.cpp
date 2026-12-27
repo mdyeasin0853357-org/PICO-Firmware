@@ -776,7 +776,7 @@ static void showWiFi() {
     lv_obj_t *title = makeLabel(
         screen,
         "Wi-Fi Manager",
-        &lv_font_montserrat_16,
+        &lv_font_montserrat_14,
         WHITE
     );
 
