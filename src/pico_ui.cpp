@@ -896,11 +896,11 @@ static void showWiFi() {
 
     // Network heading
     lv_obj_t *networkTitle = makeLabel(
-        screen,
-        "Available Networks",
+    screen,
+    "Available Networks",
     &lv_font_montserrat_14,
-PICO_WHITE
-    );
+    PICO_WHITE
+);
 
     lv_obj_align(
         networkTitle,
