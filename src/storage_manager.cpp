@@ -1,174 +1,70 @@
 
-#include "storage_manager.h"
-#include "board_config.h"
+#pragma once
 
 #include <Arduino.h>
-#include <SPI.h>
-#include <SD.h>
+#include <stdint.h>
 
 namespace PicoStorage {
 
-  static SPIClass sdSPI(HSPI);
-  static bool sdReady = false;
-  static unsigned long lastStatusLog = 0;
+  // File information
+  struct FileInfo {
+    char name[64];
+    char path[160];
+    bool isDirectory;
+    uint64_t size;
+  };
 
-  static bool createFolder(const char* path) {
-    if (SD.exists(path)) {
-      return true;
-    }
+  // Storage information
+  struct StorageInfo {
+    uint64_t totalBytes;
+    uint64_t usedBytes;
+    uint64_t freeBytes;
+    bool ready;
+  };
 
-    if (SD.mkdir(path)) {
-      Serial.printf("[SD] Folder created: %s\n", path);
-      return true;
-    }
+  // Initialization and status
+  void begin();
+  void update();
 
-    Serial.printf("[SD] Folder failed: %s\n", path);
-    return false;
-  }
+  bool isReady();
+  bool getStorageInfo(StorageInfo &info);
 
-  static bool testReadWrite() {
-    char testPath[48];
+  // Directory operations
+  bool createFolder(const char* path);
+  int getEntryCount(const char* path);
+  bool getEntry(
+    const char* path,
+    uint16_t index,
+    FileInfo &info
+  );
 
-    snprintf(
-      testPath,
-      sizeof(testPath),
-      "/PICO/.test_%lu.tmp",
-      millis()
-    );
+  // File operations
+  bool fileExists(const char* path);
+  bool readTextFile(
+    const char* path,
+    String &content
+  );
+  bool writeTextFile(
+    const char* path,
+    const char* content
+  );
 
-    const char* testText = "PICO SD storage test";
+  bool copyFile(
+    const char* source,
+    const char* destination
+  );
 
-    File writeFile = SD.open(testPath, FILE_WRITE);
+  bool moveFile(
+    const char* source,
+    const char* destination
+  );
 
-    if (!writeFile) {
-      Serial.println("[SD] Write test failed.");
-      return false;
-    }
+  bool renameFile(
+    const char* oldPath,
+    const char* newPath
+  );
 
-    writeFile.println(testText);
-    writeFile.flush();
-    writeFile.close();
-
-    File readFile = SD.open(testPath, FILE_READ);
-
-    if (!readFile) {
-      Serial.println("[SD] Read test failed.");
-      SD.remove(testPath);
-      return false;
-    }
-
-    String result = readFile.readStringUntil('\n');
-    readFile.close();
-
-    bool passed = (result == testText);
-
-    if (SD.exists(testPath)) {
-      SD.remove(testPath);
-    }
-
-    if (passed) {
-      Serial.println("[SD] Read/write test passed.");
-    } else {
-      Serial.println("[SD] Read/write verification failed.");
-    }
-
-    return passed;
-  }
-
-  void begin() {
-    Serial.println("[SD] Initializing microSD...");
-
-    sdReady = false;
-
-    sdSPI.begin(
-      PicoBoard::PIN_SD_SCK,
-      PicoBoard::PIN_SD_MISO,
-      PicoBoard::PIN_SD_MOSI,
-      PicoBoard::PIN_SD_CS
-    );
-
-    if (!SD.begin(
-      PicoBoard::PIN_SD_CS,
-      sdSPI,
-      4000000
-    )) {
-      Serial.println("[SD] Mount failed.");
-      return;
-    }
-
-    uint8_t cardType = SD.cardType();
-
-    if (cardType == CARD_NONE) {
-      Serial.println("[SD] No card detected.");
-      SD.end();
-      return;
-    }
-
-    sdReady = true;
-
-    Serial.println("[SD] Card mounted successfully.");
-
-    Serial.printf(
-      "[SD] Card size: %llu MB\n",
-      SD.cardSize() / (1024ULL * 1024ULL)
-    );
-
-    Serial.printf(
-      "[SD] Total: %llu MB\n",
-      SD.totalBytes() / (1024ULL * 1024ULL)
-    );
-
-    Serial.printf(
-      "[SD] Used: %llu MB\n",
-      SD.usedBytes() / (1024ULL * 1024ULL)
-    );
-
-    const char* folders[] = {
-      "/PICO",
-      "/PICO/Settings",
-      "/PICO/Apps",
-      "/PICO/Games",
-      "/PICO/Models",
-      "/PICO/Study",
-      "/PICO/Media",
-      "/PICO/Media/Photos",
-      "/PICO/Media/Videos",
-      "/PICO/Music",
-      "/PICO/Files",
-      "/PICO/Downloads",
-      "/PICO/Notes",
-      "/PICO/History",
-      "/PICO/Backups"
-    };
-
-    for (const char* folder : folders) {
-      createFolder(folder);
-    }
-
-    bool testPassed = testReadWrite();
-
-    if (!testPassed) {
-      Serial.println("[SD] Warning: Storage test did not pass.");
-    }
-
-    Serial.println("[SD] Initialization complete.");
-  }
-
-  void update() {
-    if (!sdReady) return;
-
-    if (millis() - lastStatusLog >= 30000) {
-      lastStatusLog = millis();
-
-      uint64_t total = SD.totalBytes();
-      uint64_t used = SD.usedBytes();
-
-      Serial.printf(
-        "[SD] Free: %llu MB\n",
-        (total >= used ? total - used : 0) /
-        (1024ULL * 1024ULL)
-      );
-    }
-  }
+  bool deleteFile(const char* path);
+  bool deleteEmptyFolder(const char* path);
 
 }
