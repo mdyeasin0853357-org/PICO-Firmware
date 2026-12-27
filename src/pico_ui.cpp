@@ -384,7 +384,7 @@ static void showHome() {
     lv_obj_t *hello = makeLabel(
         greeting,
         "Hello! Welcome to PICO",
-        &lv_font_montserrat_16,
+        &lv_font_montserrat_14,
         PICO_WHITE,
     );
 
