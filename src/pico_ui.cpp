@@ -1,4 +1,3 @@
-
 #include "pico_theme.h"
 #include "pico_ui.h"
 #include "JC3248W535_Touch.h"
@@ -37,16 +36,17 @@ static bool touchReady = false;
 static lv_obj_t *networkList = nullptr;
 static lv_obj_t *wifiStatusLabel = nullptr;
 
-static const lv_color_t WHITE = lv_color_hex(0xFFFFFF);
-static const lv_color_t BG = lv_color_hex(0xF3F6FC);
-static const lv_color_t TEXT = lv_color_hex(0x202A44);
-static const lv_color_t MUTED = lv_color_hex(0x7C879D);
-static const lv_color_t BLUE = lv_color_hex(0x438BFA);
-static const lv_color_t PURPLE = lv_color_hex(0x9167F8);
-static const lv_color_t CYAN = lv_color_hex(0x35C6D9);
-static const lv_color_t GREEN = lv_color_hex(0x35B987);
-static const lv_color_t ORANGE = lv_color_hex(0xFFAA55);
-static const lv_color_t BORDER = lv_color_hex(0xE4EAF4);
+// All UI colors use PICO_ prefix to avoid Arduino_GFX macros.
+static const lv_color_t PICO_WHITE = lv_color_hex(0xFFFFFF);
+static const lv_color_t PICO_BG = lv_color_hex(0xF3F6FC);
+static const lv_color_t PICO_TEXT = lv_color_hex(0x202A44);
+static const lv_color_t PICO_MUTED = lv_color_hex(0x7C879D);
+static const lv_color_t PICO_BLUE = lv_color_hex(0x438BFA);
+static const lv_color_t PICO_PURPLE = lv_color_hex(0x9167F8);
+static const lv_color_t PICO_CYAN = lv_color_hex(0x35C6D9);
+static const lv_color_t PICO_GREEN = lv_color_hex(0x35B987);
+static const lv_color_t PICO_ORANGE = lv_color_hex(0xFFAA55);
+static const lv_color_t PICO_BORDER = lv_color_hex(0xE4EAF4);
 
 // Forward declarations
 static void showHome();
@@ -115,17 +115,17 @@ static void touchReadCallback(
 // ==================================================
 
 static void styleScreen(lv_obj_t *screen) {
-    lv_obj_set_style_bg_color(screen, BG, 0);
+    lv_obj_set_style_bg_color(screen, PICO_BG, 0);
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
     lv_obj_set_style_pad_all(screen, 0, 0);
 }
 
 static void styleCard(lv_obj_t *obj) {
     lv_obj_set_style_radius(obj, 18, 0);
-    lv_obj_set_style_bg_color(obj, WHITE, 0);
+    lv_obj_set_style_bg_color(obj, PICO_WHITE, 0);
     lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(obj, 1, 0);
-    lv_obj_set_style_border_color(obj, BORDER, 0);
+    lv_obj_set_style_border_color(obj, PICO_BORDER, 0);
     lv_obj_set_style_shadow_width(obj, 10, 0);
     lv_obj_set_style_shadow_color(
         obj, lv_color_hex(0xC8D3E5), 0
@@ -136,10 +136,10 @@ static void styleCard(lv_obj_t *obj) {
 
 static void styleGlass(lv_obj_t *obj) {
     lv_obj_set_style_radius(obj, 22, 0);
-    lv_obj_set_style_bg_color(obj, WHITE, 0);
+    lv_obj_set_style_bg_color(obj, PICO_WHITE, 0);
     lv_obj_set_style_bg_opa(obj, LV_OPA_80, 0);
     lv_obj_set_style_border_width(obj, 1, 0);
-    lv_obj_set_style_border_color(obj, BORDER, 0);
+    lv_obj_set_style_border_color(obj, PICO_BORDER, 0);
     lv_obj_set_style_shadow_width(obj, 14, 0);
     lv_obj_set_style_shadow_color(
         obj, lv_color_hex(0xAABBD5), 0
@@ -192,7 +192,7 @@ static lv_obj_t *makeButton(
     lv_obj_set_style_text_font(
         label, &lv_font_montserrat_14, 0
     );
-    lv_obj_set_style_text_color(label, WHITE, 0);
+    lv_obj_set_style_text_color(label, PICO_WHITE, 0);
     lv_obj_center(label);
 
     return button;
@@ -276,7 +276,7 @@ static void addAppHeader(
     lv_obj_set_style_pad_all(header, 0, 0);
 
     lv_obj_t *back = makeButton(
-        header, "<", 40, 36, BLUE, PURPLE
+        header, "<", 40, 36, PICO_BLUE, PICO_PURPLE
     );
 
     lv_obj_align(
@@ -291,7 +291,7 @@ static void addAppHeader(
         header,
         title,
         &lv_font_montserrat_18,
-        TEXT
+        PICO_TEXT
     );
 
     lv_obj_align(
@@ -299,7 +299,7 @@ static void addAppHeader(
     );
 
     lv_obj_t *home = makeButton(
-        header, "HOME", 56, 34, GREEN, CYAN
+        header, "HOME", 56, 34, PICO_GREEN, PICO_CYAN
     );
 
     lv_obj_align(
@@ -329,14 +329,14 @@ static void showHome() {
 
     makeLabel(
         header, "PICO",
-        &lv_font_montserrat_20, TEXT
+        &lv_font_montserrat_20, PICO_TEXT
     );
 
     lv_obj_t *mode = makeLabel(
         header,
         currentMode == Mode::OWNER ? "OWNER" : "PUBLIC",
         &lv_font_montserrat_14,
-        MUTED
+        PICO_MUTED
     );
 
     lv_obj_align(
@@ -350,18 +350,18 @@ static void showHome() {
     lv_obj_set_style_radius(
         core, LV_RADIUS_CIRCLE, 0
     );
-    lv_obj_set_style_bg_color(core, PURPLE, 0);
-    lv_obj_set_style_bg_grad_color(core, CYAN, 0);
+    lv_obj_set_style_bg_color(core, PICO_PURPLE, 0);
+    lv_obj_set_style_bg_grad_color(core, PICO_CYAN, 0);
     lv_obj_set_style_bg_grad_dir(
         core, LV_GRAD_DIR_VER, 0
     );
     lv_obj_set_style_bg_opa(core, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(core, 2, 0);
-    lv_obj_set_style_border_color(core, WHITE, 0);
+    lv_obj_set_style_border_color(core, PICO_WHITE, 0);
 
     lv_obj_t *coreText = makeLabel(
         core, "P",
-        &lv_font_montserrat_20, WHITE
+        &lv_font_montserrat_20, PICO_WHITE
     );
     lv_obj_center(coreText);
 
@@ -379,14 +379,14 @@ static void showHome() {
             ? "Welcome back!"
             : "Welcome to PICO",
         &lv_font_montserrat_18,
-        TEXT
+        PICO_TEXT
     );
 
     lv_obj_t *subtitle = makeLabel(
         greeting,
         "Personal AI Assistant",
         &lv_font_montserrat_14,
-        MUTED
+        PICO_MUTED
     );
 
     lv_obj_align(
@@ -402,18 +402,18 @@ static void showHome() {
     };
 
     static const AppItem ownerApps[] = {
-        {"AI Assistant", "AI", Page::AI_ASSISTANT, PURPLE},
-        {"Browser", "WEB", Page::BROWSER, BLUE},
-        {"3D Models", "3D", Page::MODELS, CYAN},
-        {"Games", "PLAY", Page::GAMES, ORANGE},
-        {"File Manager", "FILE", Page::FILE_MANAGER, GREEN},
-        {"Study Center", "BOOK", Page::STUDY, BLUE}
+        {"AI Assistant", "AI", Page::AI_ASSISTANT, PICO_PURPLE},
+        {"Browser", "WEB", Page::BROWSER, PICO_BLUE},
+        {"3D Models", "3D", Page::MODELS, PICO_CYAN},
+        {"Games", "PLAY", Page::GAMES, PICO_ORANGE},
+        {"File Manager", "FILE", Page::FILE_MANAGER, PICO_GREEN},
+        {"Study Center", "BOOK", Page::STUDY, PICO_BLUE}
     };
 
     static const AppItem publicApps[] = {
-        {"YouTube", "YT", Page::VIDEO_PLAYER, ORANGE},
-        {"Google", "G", Page::BROWSER, BLUE},
-        {"My Files", "FILE", Page::FILE_MANAGER, GREEN}
+        {"YouTube", "YT", Page::VIDEO_PLAYER, PICO_ORANGE},
+        {"Google", "G", Page::BROWSER, PICO_BLUE},
+        {"My Files", "FILE", Page::FILE_MANAGER, PICO_GREEN}
     };
 
     const AppItem *apps =
@@ -437,10 +437,10 @@ static void showHome() {
         );
 
         lv_obj_set_style_radius(card, 17, 0);
-        lv_obj_set_style_bg_color(card, WHITE, 0);
+        lv_obj_set_style_bg_color(card, PICO_WHITE, 0);
         lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
         lv_obj_set_style_border_width(card, 1, 0);
-        lv_obj_set_style_border_color(card, BORDER, 0);
+        lv_obj_set_style_border_color(card, PICO_BORDER, 0);
         lv_obj_set_style_shadow_width(card, 8, 0);
         lv_obj_set_style_shadow_color(
             card, lv_color_hex(0xB8C7DD), 0
@@ -464,7 +464,7 @@ static void showHome() {
             card,
             apps[i].name,
             &lv_font_montserrat_14,
-            TEXT
+            PICO_TEXT
         );
 
         lv_obj_align(
@@ -488,7 +488,8 @@ static void showHome() {
     );
 
     lv_obj_t *settings = makeButton(
-        bottom, "SETTINGS", 132, 40, BLUE, PURPLE
+        bottom, "SETTINGS", 132, 40,
+        PICO_BLUE, PICO_PURPLE
     );
 
     lv_obj_align(
@@ -503,7 +504,8 @@ static void showHome() {
     );
 
     lv_obj_t *network = makeButton(
-        bottom, "NETWORK", 132, 40, CYAN, BLUE
+        bottom, "NETWORK", 132, 40,
+        PICO_CYAN, PICO_BLUE
     );
 
     lv_obj_align(
@@ -517,7 +519,6 @@ static void showHome() {
         (void *)(intptr_t)Page::NETWORK
     );
 }
-
 // ==================================================
 // SETTINGS ITEMS
 // ==================================================
@@ -533,10 +534,10 @@ static void addSettingsItem(
 
     lv_obj_set_size(card, 278, 62);
     lv_obj_set_style_radius(card, 14, 0);
-    lv_obj_set_style_bg_color(card, WHITE, 0);
+    lv_obj_set_style_bg_color(card, PICO_WHITE, 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(card, 1, 0);
-    lv_obj_set_style_border_color(card, BORDER, 0);
+    lv_obj_set_style_border_color(card, PICO_BORDER, 0);
 
     lv_obj_t *indicator = lv_obj_create(card);
     lv_obj_set_size(indicator, 7, 38);
@@ -553,7 +554,7 @@ static void addSettingsItem(
 
     lv_obj_t *name = makeLabel(
         card, title,
-        &lv_font_montserrat_14, TEXT
+        &lv_font_montserrat_14, PICO_TEXT
     );
 
     lv_obj_align(
@@ -562,7 +563,7 @@ static void addSettingsItem(
 
     lv_obj_t *desc = makeLabel(
         card, description,
-        &lv_font_montserrat_14, MUTED
+        &lv_font_montserrat_14, PICO_MUTED
     );
 
     lv_obj_align(
@@ -590,67 +591,67 @@ static void showSettings() {
     addSettingsItem(
         scroll, "Network & Internet",
         "Wi-Fi, hotspot and network",
-        Page::NETWORK, BLUE
+        Page::NETWORK, PICO_BLUE
     );
 
     addSettingsItem(
         scroll, "Connected Devices",
         "Bluetooth and device links",
-        Page::BLUETOOTH, PURPLE
+        Page::BLUETOOTH, PICO_PURPLE
     );
 
     addSettingsItem(
         scroll, "Display",
         "Brightness and screen options",
-        Page::DISPLAY_SETTINGS, CYAN
+        Page::DISPLAY_SETTINGS, PICO_CYAN
     );
 
     addSettingsItem(
         scroll, "Sound",
         "Volume and audio settings",
-        Page::SOUND, GREEN
+        Page::SOUND, PICO_GREEN
     );
 
     addSettingsItem(
         scroll, "Storage",
         "SD card and internal storage",
-        Page::STORAGE, ORANGE
+        Page::STORAGE, PICO_ORANGE
     );
 
     addSettingsItem(
         scroll, "Apps",
         "Installed PICO applications",
-        Page::APPS, BLUE
+        Page::APPS, PICO_BLUE
     );
 
     addSettingsItem(
         scroll, "Security & Owner",
         "Owner and Public mode",
-        Page::SECURITY, PURPLE
+        Page::SECURITY, PICO_PURPLE
     );
 
     addSettingsItem(
         scroll, "Privacy & History",
         "Permissions and history",
-        Page::PRIVACY, CYAN
+        Page::PRIVACY, PICO_CYAN
     );
 
     addSettingsItem(
         scroll, "Power",
         "Power and energy options",
-        Page::POWER, GREEN
+        Page::POWER, PICO_GREEN
     );
 
     addSettingsItem(
         scroll, "System",
         "Language and system controls",
-        Page::SYSTEM, ORANGE
+        Page::SYSTEM, PICO_ORANGE
     );
 
     addSettingsItem(
         scroll, "About PICO",
         "Firmware and board information",
-        Page::ABOUT, BLUE
+        Page::ABOUT, PICO_BLUE
     );
 }
 
@@ -702,7 +703,7 @@ static void updateNetworkList() {
     if (!WiFiManagerPico::isEnabled()) {
         makeLabel(
             networkList, "Wi-Fi is OFF",
-            &lv_font_montserrat_14, MUTED
+            &lv_font_montserrat_14, PICO_MUTED
         );
         return;
     }
@@ -714,7 +715,7 @@ static void updateNetworkList() {
             networkList,
             "No networks found. Press Scan.",
             &lv_font_montserrat_14,
-            MUTED
+            PICO_MUTED
         );
         return;
     }
@@ -736,18 +737,18 @@ static void updateNetworkList() {
 
         lv_obj_set_size(row, 252, 56);
         lv_obj_set_style_radius(row, 12, 0);
-        lv_obj_set_style_bg_color(row, BG, 0);
+        lv_obj_set_style_bg_color(row, PICO_BG, 0);
         lv_obj_set_style_bg_opa(
             row, LV_OPA_COVER, 0
         );
         lv_obj_set_style_border_color(
-            row, BORDER, 0
+            row, PICO_BORDER, 0
         );
         lv_obj_set_style_border_width(row, 1, 0);
 
         lv_obj_t *name = makeLabel(
             row, ssid.c_str(),
-            &lv_font_montserrat_14, TEXT
+            &lv_font_montserrat_14, PICO_TEXT
         );
 
         lv_obj_align(
@@ -764,7 +765,7 @@ static void updateNetworkList() {
 
         lv_obj_t *details = makeLabel(
             row, info,
-            &lv_font_montserrat_14, MUTED
+            &lv_font_montserrat_14, PICO_MUTED
         );
 
         lv_obj_align(
@@ -847,7 +848,7 @@ static void showWiFi() {
         status,
         "Checking Wi-Fi...",
         &lv_font_montserrat_14,
-        TEXT
+        PICO_TEXT
     );
 
     lv_obj_align(
@@ -857,7 +858,7 @@ static void showWiFi() {
 
     lv_obj_t *toggle = makeButton(
         scroll, "WI-FI ON / OFF",
-        278, 42, BLUE, CYAN
+        278, 42, PICO_BLUE, PICO_CYAN
     );
 
     lv_obj_add_event_cb(
@@ -867,7 +868,7 @@ static void showWiFi() {
 
     lv_obj_t *scan = makeButton(
         scroll, "SCAN NETWORKS",
-        278, 42, PURPLE, BLUE
+        278, 42, PICO_PURPLE, PICO_BLUE
     );
 
     lv_obj_add_event_cb(
@@ -877,7 +878,7 @@ static void showWiFi() {
 
     lv_obj_t *disconnect = makeButton(
         scroll, "DISCONNECT",
-        278, 42, ORANGE, PURPLE
+        278, 42, PICO_ORANGE, PICO_PURPLE
     );
 
     lv_obj_add_event_cb(
@@ -887,14 +888,14 @@ static void showWiFi() {
 
     makeLabel(
         scroll, "Available Networks",
-        &lv_font_montserrat_16, TEXT
+        &lv_font_montserrat_16, PICO_TEXT
     );
 
     networkList = lv_obj_create(scroll);
     lv_obj_set_size(networkList, 278, 220);
 
     lv_obj_set_style_bg_color(
-        networkList, WHITE, 0
+        networkList, PICO_WHITE, 0
     );
     lv_obj_set_style_bg_opa(
         networkList, LV_OPA_COVER, 0
@@ -903,7 +904,7 @@ static void showWiFi() {
         networkList, 16, 0
     );
     lv_obj_set_style_border_color(
-        networkList, BORDER, 0
+        networkList, PICO_BORDER, 0
     );
     lv_obj_set_style_border_width(
         networkList, 1, 0
@@ -921,7 +922,6 @@ static void showWiFi() {
     updateWiFiStatus();
     updateNetworkList();
 }
-
 // ==================================================
 // PAGE TITLES
 // ==================================================
@@ -987,7 +987,7 @@ static void addInfoCard(
 
     lv_obj_t *title = makeLabel(
         card, heading,
-        &lv_font_montserrat_14, TEXT
+        &lv_font_montserrat_14, PICO_TEXT
     );
 
     lv_obj_align(
@@ -996,7 +996,7 @@ static void addInfoCard(
 
     lv_obj_t *desc = makeLabel(
         card, description,
-        &lv_font_montserrat_14, MUTED
+        &lv_font_montserrat_14, PICO_MUTED
     );
 
     lv_label_set_long_mode(
@@ -1045,17 +1045,17 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "PICO AI",
                 "Online AI connection is pending.",
-                PURPLE
+                PICO_PURPLE
             );
             addInfoCard(
                 scroll, "Text Assistant",
                 "AI conversation interface is pending.",
-                BLUE
+                PICO_BLUE
             );
             addInfoCard(
                 scroll, "Voice Assistant",
                 "Microphone and speaker are not installed yet.",
-                CYAN
+                PICO_CYAN
             );
             break;
 
@@ -1063,12 +1063,12 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "Web Browser",
                 "Browser engine and page rendering are pending.",
-                BLUE
+                PICO_BLUE
             );
             addInfoCard(
                 scroll, "Downloads",
                 "Files will be saved to the SD card Downloads folder.",
-                GREEN
+                PICO_GREEN
             );
             break;
 
@@ -1076,22 +1076,22 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "Internal Storage",
                 "PICO internal flash storage.",
-                BLUE
+                PICO_BLUE
             );
             addInfoCard(
                 scroll, "SD Card",
                 "SD card access requires successful initialization.",
-                GREEN
+                PICO_GREEN
             );
             addInfoCard(
                 scroll, "Downloads",
                 "/PICO/Downloads",
-                PURPLE
+                PICO_PURPLE
             );
             addInfoCard(
                 scroll, "File Operations",
                 "Copy, move, rename and delete backend is pending.",
-                ORANGE
+                PICO_ORANGE
             );
             break;
 
@@ -1099,12 +1099,12 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "Photos",
                 "Browse photos stored on the SD card.",
-                PURPLE
+                PICO_PURPLE
             );
             addInfoCard(
                 scroll, "Wallpapers",
                 "Wallpaper selection is pending.",
-                BLUE
+                PICO_BLUE
             );
             break;
 
@@ -1112,12 +1112,12 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "Video Library",
                 "Compatible SD card video playback is pending.",
-                BLUE
+                PICO_BLUE
             );
             addInfoCard(
                 scroll, "Playback",
                 "Codec and performance support must be tested.",
-                PURPLE
+                PICO_PURPLE
             );
             break;
 
@@ -1125,12 +1125,12 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "Music Library",
                 "Audio browsing and playback are pending.",
-                GREEN
+                PICO_GREEN
             );
             addInfoCard(
                 scroll, "Audio Output",
                 "Speaker hardware is not installed yet.",
-                CYAN
+                PICO_CYAN
             );
             break;
 
@@ -1138,12 +1138,12 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "PICO Games",
                 "Lightweight games will be stored on SD card.",
-                PURPLE
+                PICO_PURPLE
             );
             addInfoCard(
                 scroll, "Game Packages",
                 "Custom PICO packages only, not Android APKs.",
-                BLUE
+                PICO_BLUE
             );
             break;
 
@@ -1151,7 +1151,7 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "3D Model Library",
                 "Lightweight 3D model support is pending.",
-                CYAN
+                PICO_CYAN
             );
             break;
 
@@ -1159,12 +1159,12 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "Study Materials",
                 "Offline study files will be stored on SD card.",
-                BLUE
+                PICO_BLUE
             );
             addInfoCard(
                 scroll, "Class 9 Library",
                 "Study content and offline search are pending.",
-                GREEN
+                PICO_GREEN
             );
             break;
 
@@ -1172,7 +1172,7 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "My Notes",
                 "Note creation and saving are pending.",
-                PURPLE
+                PICO_PURPLE
             );
             break;
 
@@ -1180,7 +1180,7 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "Calculator",
                 "Calculator functions are pending.",
-                BLUE
+                PICO_BLUE
             );
             break;
 
@@ -1188,7 +1188,7 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "Calendar",
                 "Calendar and event storage are pending.",
-                CYAN
+                PICO_CYAN
             );
             break;
 
@@ -1204,7 +1204,7 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "Device Clock",
                 uptime,
-                GREEN
+                PICO_GREEN
             );
             break;
         }
@@ -1213,7 +1213,7 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "Weather",
                 "Internet weather service is pending.",
-                BLUE
+                PICO_BLUE
             );
             break;
 
@@ -1221,7 +1221,7 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "Bluetooth",
                 "Bluetooth device integration is pending.",
-                PURPLE
+                PICO_PURPLE
             );
             break;
 
@@ -1229,17 +1229,17 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "Brightness",
                 "Backlight brightness control needs integration.",
-                BLUE
+                PICO_BLUE
             );
             addInfoCard(
                 scroll, "Wallpaper",
                 "Wallpaper selection will use Gallery.",
-                PURPLE
+                PICO_PURPLE
             );
             addInfoCard(
                 scroll, "Screen Timeout",
                 "Display sleep control is pending.",
-                CYAN
+                PICO_CYAN
             );
             break;
 
@@ -1247,17 +1247,17 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "Media Volume",
                 "Speaker hardware is not installed yet.",
-                GREEN
+                PICO_GREEN
             );
             addInfoCard(
                 scroll, "Microphone",
                 "Microphone hardware is not installed yet.",
-                BLUE
+                PICO_BLUE
             );
             addInfoCard(
                 scroll, "System Sounds",
                 "Audio integration is pending.",
-                PURPLE
+                PICO_PURPLE
             );
             break;
 
@@ -1265,12 +1265,12 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "SD Card",
                 "Storage status requires successful SD initialization.",
-                GREEN
+                PICO_GREEN
             );
             addInfoCard(
                 scroll, "Internal Flash",
                 "Firmware and internal storage.",
-                BLUE
+                PICO_BLUE
             );
             break;
 
@@ -1278,7 +1278,7 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "PICO Applications",
                 "Application management is pending.",
-                PURPLE
+                PICO_PURPLE
             );
             break;
 
@@ -1286,13 +1286,13 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "Owner Mode",
                 "Full PICO interface.",
-                BLUE
+                PICO_BLUE
             );
 
             lv_obj_t *ownerButton = makeButton(
                 scroll,
                 "SWITCH TO OWNER MODE",
-                278, 44, BLUE, PURPLE
+                278, 44, PICO_BLUE, PICO_PURPLE
             );
 
             lv_obj_add_event_cb(
@@ -1305,7 +1305,7 @@ static void showGenericPage(Page page) {
             lv_obj_t *publicButton = makeButton(
                 scroll,
                 "SWITCH TO PUBLIC MODE",
-                278, 44, GREEN, CYAN
+                278, 44, PICO_GREEN, PICO_CYAN
             );
 
             lv_obj_add_event_cb(
@@ -1318,7 +1318,7 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "Permissions",
                 "Owner recognition and permissions are pending.",
-                ORANGE
+                PICO_ORANGE
             );
             break;
         }
@@ -1327,12 +1327,12 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "Conversation History",
                 "History storage and deletion controls are pending.",
-                BLUE
+                PICO_BLUE
             );
             addInfoCard(
                 scroll, "Permissions",
                 "App permission management is pending.",
-                PURPLE
+                PICO_PURPLE
             );
             break;
 
@@ -1340,7 +1340,7 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "Power Status",
                 "Power and battery monitoring integration is pending.",
-                GREEN
+                PICO_GREEN
             );
             break;
 
@@ -1348,12 +1348,12 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "Language",
                 "Bengali and English interface support.",
-                BLUE
+                PICO_BLUE
             );
             addInfoCard(
                 scroll, "Restart",
                 "Restart controls will be added after testing.",
-                ORANGE
+                PICO_ORANGE
             );
             break;
 
@@ -1361,17 +1361,17 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "PICO Firmware",
                 "Personal Intelligence & Creative Operator.",
-                PURPLE
+                PICO_PURPLE
             );
             addInfoCard(
                 scroll, "Board",
                 "ESP32-S3 touchscreen device.",
-                BLUE
+                PICO_BLUE
             );
             addInfoCard(
                 scroll, "Display",
                 "320 x 480 touchscreen.",
-                CYAN
+                PICO_CYAN
             );
             break;
 
@@ -1379,12 +1379,11 @@ static void showGenericPage(Page page) {
             addInfoCard(
                 scroll, "Coming Soon",
                 "This feature is not implemented yet.",
-                BLUE
+                PICO_BLUE
             );
             break;
     }
 }
-
 // ==================================================
 // PAGE RENDERER
 // ==================================================
@@ -1506,6 +1505,7 @@ void begin() {
         return;
     }
 
+    // BLACK is intentionally the Arduino_GFX color macro.
     canvas->fillScreen(BLACK);
     canvas->flush();
 
