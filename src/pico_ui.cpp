@@ -1682,7 +1682,7 @@ void begin() {
 
     Serial.println("[PICO] LVGL initialized");
 
-        touch.setRotation(0, SCREEN_W, SCREEN_H);
+    touch.setRotation(0, SCREEN_W, SCREEN_H);
     touchReady = touch.begin();
 
     if (touchReady) {
