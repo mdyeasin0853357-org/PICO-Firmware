@@ -3,10 +3,10 @@
 
 #include <Arduino.h>
 #include <stdint.h>
+#include <FS.h>
 
 namespace PicoStorage {
 
-  // File information
   struct FileInfo {
     char name[64];
     char path[160];
@@ -14,7 +14,6 @@ namespace PicoStorage {
     uint64_t size;
   };
 
-  // Storage information
   struct StorageInfo {
     uint64_t totalBytes;
     uint64_t usedBytes;
@@ -22,7 +21,7 @@ namespace PicoStorage {
     bool ready;
   };
 
-  // Initialization and status
+  // Initialization
   void begin();
   void update();
 
@@ -31,24 +30,37 @@ namespace PicoStorage {
 
   // Directory operations
   bool createFolder(const char* path);
+
+  bool renameFolder(
+    const char* oldPath,
+    const char* newPath
+  );
+
+  bool deleteEmptyFolder(const char* path);
+
   int getEntryCount(const char* path);
+
   bool getEntry(
     const char* path,
     uint16_t index,
     FileInfo &info
   );
 
-  // File operations
+  // File information
   bool fileExists(const char* path);
+
+  // Text file operations
   bool readTextFile(
     const char* path,
     String &content
   );
+
   bool writeTextFile(
     const char* path,
     const char* content
   );
 
+  // File management
   bool copyFile(
     const char* source,
     const char* destination
@@ -65,6 +77,10 @@ namespace PicoStorage {
   );
 
   bool deleteFile(const char* path);
-  bool deleteEmptyFolder(const char* path);
+
+  // Binary file access for previews
+  File openReadFile(const char* path);
+
+  uint64_t getFileSize(const char* path);
 
 }
