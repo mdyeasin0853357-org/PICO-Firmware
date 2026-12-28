@@ -1771,7 +1771,7 @@ static void renderPage(Page page) {
             break;
 
         case Page::FILE_MANAGER:
-            PicoFileManager::show();
+            showGenericPage(page);
             break;
 
         case Page::APPS:
