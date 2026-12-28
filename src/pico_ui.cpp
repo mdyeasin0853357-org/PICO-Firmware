@@ -71,9 +71,6 @@ static Arduino_DataBus* bus = nullptr;
 static Arduino_GFX* panel = nullptr;
 static Arduino_GFX* canvas = nullptr;
 
-static lv_display_t* lvDisplay = nullptr;
-static uint16_t* drawBuffer = nullptr;
-
 // ============================================================
 // TOUCH OBJECT
 // ============================================================
