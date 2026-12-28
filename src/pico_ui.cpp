@@ -946,6 +946,67 @@ static void showWiFi() {
 
     updateNetworkList();
 
+        // ========================================================
+    // SAVED WI-FI NETWORKS
+    // ========================================================
+
+    lv_obj_t* savedHeading = lv_label_create(scroll);
+    lv_label_set_text(savedHeading, "Saved Wi-Fi Networks");
+    styleLabel(savedHeading, PICO_TEXT);
+
+    lv_obj_t* savedList = lv_obj_create(scroll);
+    lv_obj_set_width(savedList, LV_PCT(100));
+    lv_obj_set_height(savedList, LV_SIZE_CONTENT);
+
+    lv_obj_set_flex_flow(savedList, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_all(savedList, 4, 0);
+    lv_obj_set_style_pad_row(savedList, 6, 0);
+    lv_obj_set_style_bg_opa(savedList, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(savedList, 0, 0);
+
+    int savedCount = WiFiManagerPico::getSavedNetworkCount();
+
+    if (savedCount == 0) {
+        lv_obj_t* emptyLabel = lv_label_create(savedList);
+        lv_label_set_text(emptyLabel, "No saved networks");
+        styleLabel(emptyLabel, PICO_MUTED);
+    }
+
+    for (int i = 0; i < savedCount; i++) {
+        String ssid = WiFiManagerPico::getSavedNetworkSSID(i);
+
+        lv_obj_t* row = lv_obj_create(savedList);
+        lv_obj_set_width(row, LV_PCT(100));
+        lv_obj_set_height(row, 42);
+
+        lv_obj_t* name = lv_label_create(row);
+        lv_label_set_text(name, ssid.c_str());
+        styleLabel(name, PICO_TEXT);
+        lv_obj_align(name, LV_ALIGN_LEFT_MID, 5, 0);
+
+        lv_obj_t* connectSaved = lv_btn_create(row);
+        lv_obj_set_size(connectSaved, 85, 32);
+        lv_obj_align(connectSaved, LV_ALIGN_RIGHT_MID, 0, 0);
+
+        lv_obj_add_event_cb(
+            connectSaved,
+            [](lv_event_t* e) {
+                int index = (int)(intptr_t)lv_event_get_user_data(e);
+                WiFiManagerPico::connectSavedNetwork(index);
+
+                if (wifiStatusLabel != nullptr) {
+                    lv_label_set_text(wifiStatusLabel, "Connecting...");
+                }
+            },
+            LV_EVENT_CLICKED,
+            (void*)(intptr_t)i
+        );
+
+        lv_obj_t* connectText = lv_label_create(connectSaved);
+        lv_label_set_text(connectText, "Connect");
+        lv_obj_center(connectText);
+    }
+
     // Wi-Fi Password Panel
     wifiPasswordPanel = lv_obj_create(scroll);
     lv_obj_set_width(wifiPasswordPanel, LV_PCT(100));
