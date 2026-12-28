@@ -1713,6 +1713,7 @@ void update() {
     }
 
     lv_timer_handler();
+    WiFiManagerPico::update();
 
     if (millis() - lastUpdate >= 2000) {
         lastUpdate = millis();
