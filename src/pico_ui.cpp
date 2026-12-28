@@ -775,6 +775,38 @@ static void updateWiFiStatus() {
 // NETWORK PAGE
 // ============================================================
 
+static void wifiPasswordToggleEvent(lv_event_t* e) {
+    lv_obj_t* input = (lv_obj_t*)lv_event_get_user_data(e);
+
+    bool hidden = lv_textarea_get_password_mode(input);
+
+    lv_textarea_set_password_mode(input, !hidden);
+}
+static void wifiConnectEvent(lv_event_t* e) {
+    (void)e;
+
+    if (selectedWifiSSID.length() == 0 ||
+        wifiPasswordInput == nullptr) {
+        return;
+    }
+
+    const char* password =
+        lv_textarea_get_text(wifiPasswordInput);
+
+    if (WiFiManagerPico::connect(
+        selectedWifiSSID.c_str(),
+        password
+    )) {
+        if (wifiStatusLabel != nullptr) {
+            lv_label_set_text(wifiStatusLabel, "Connecting...");
+        }
+    } else {
+        if (wifiStatusLabel != nullptr) {
+            lv_label_set_text(wifiStatusLabel, "Connection failed");
+        }
+    }
+}
+
 static void showWiFi() {
     lv_obj_t* scroll = makeScrollPage();
 
