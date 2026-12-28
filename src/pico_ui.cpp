@@ -708,72 +708,6 @@ static void showSettings() {
 // NETWORK EVENTS
 // ============================================================
 
-static void wifiToggleEvent(lv_event_t* e) {
-    (void)e;
-
-    bool enabled = WiFiManagerPico::isEnabled();
-    WiFiManagerPico::setEnabled(!enabled);
-
-    updateWiFiStatus();
-    updateNetworkList();
-}
-
-static void wifiScanEvent(lv_event_t* e) {
-    (void)e;
-
-    if (!WiFiManagerPico::isEnabled()) {
-        updateWiFiStatus();
-        return;
-    }
-
-    WiFiManagerPico::scan();
-    updateNetworkList();
-    updateWiFiStatus();
-}
-
-static void wifiDisconnectEvent(lv_event_t* e) {
-    (void)e;
-
-    if (WiFiManagerPico::isConnected()) {
-        WiFiManagerPico::disconnect();
-    }
-
-    updateWiFiStatus();
-}
-// ============================================================
-// NETWORK STATUS
-// ============================================================
-
-static const char* getWiFiStatusText() {
-    if (!WiFiManagerPico::isEnabled()) {
-        return "Wi-Fi is OFF";
-    }
-
-    if (WiFiManagerPico::isConnecting()) {
-        return "Connecting...";
-    }
-
-    if (WiFiManagerPico::isConnected()) {
-        return "Connected";
-    }
-
-    return "Not connected";
-}
-
-static void updateWiFiStatus() {
-    if (wifiStatusLabel == nullptr) {
-        return;
-    }
-
-    lv_label_set_text(
-        wifiStatusLabel,
-        getWiFiStatusText()
-    );
-}
-
-// ============================================================
-// NETWORK PAGE
-// ============================================================
 
 static void wifiPasswordToggleEvent(lv_event_t* e) {
     lv_obj_t* input = (lv_obj_t*)lv_event_get_user_data(e);
@@ -782,6 +716,7 @@ static void wifiPasswordToggleEvent(lv_event_t* e) {
 
     lv_textarea_set_password_mode(input, !hidden);
 }
+
 static void wifiConnectEvent(lv_event_t* e) {
     (void)e;
 
@@ -804,6 +739,35 @@ static void wifiConnectEvent(lv_event_t* e) {
         if (wifiStatusLabel != nullptr) {
             lv_label_set_text(wifiStatusLabel, "Connection failed");
         }
+    }
+}
+
+static void wifiNetworkSelectEvent(lv_event_t* e) {
+    int index = (int)(intptr_t)lv_event_get_user_data(e);
+
+    if (index < 0 ||
+        index >= WiFiManagerPico::getNetworkCount()) {
+        return;
+    }
+
+    selectedWifiSSID = WiFiManagerPico::getNetworkSSID(index);
+
+    if (wifiSelectedSSIDLabel != nullptr) {
+        lv_label_set_text(
+            wifiSelectedSSIDLabel,
+            selectedWifiSSID.c_str()
+        );
+    }
+
+    if (wifiPasswordPanel != nullptr) {
+        lv_obj_remove_flag(
+            wifiPasswordPanel,
+            LV_OBJ_FLAG_HIDDEN
+        );
+    }
+
+    if (wifiPasswordInput != nullptr) {
+        lv_textarea_set_text(wifiPasswordInput, "");
     }
 }
 
@@ -912,115 +876,199 @@ static void showWiFi() {
     lv_obj_set_style_border_width(networkList, 0, 0);
 
     updateNetworkList();
-} 
-// Wi-Fi Password Panel
-wifiPasswordPanel = lv_obj_create(scroll);
-lv_obj_set_width(wifiPasswordPanel, LV_PCT(100));
-lv_obj_set_height(wifiPasswordPanel, 150);
-styleCard(wifiPasswordPanel);
 
-lv_obj_add_flag(
-    wifiPasswordPanel,
-    LV_OBJ_FLAG_HIDDEN
-);
+    // Wi-Fi Password Panel
+    wifiPasswordPanel = lv_obj_create(scroll);
+    lv_obj_set_width(wifiPasswordPanel, LV_PCT(100));
+    lv_obj_set_height(wifiPasswordPanel, 150);
+    styleCard(wifiPasswordPanel);
 
-wifiSelectedSSIDLabel = lv_label_create(wifiPasswordPanel);
-lv_label_set_text(wifiSelectedSSIDLabel, "Selected Network");
-styleLabel(wifiSelectedSSIDLabel, PICO_BLUE);
-lv_obj_align(
-    wifiSelectedSSIDLabel,
-    LV_ALIGN_TOP_LEFT,
-    0,
-    5
-);
+    lv_obj_add_flag(
+        wifiPasswordPanel,
+        LV_OBJ_FLAG_HIDDEN
+    );
 
-wifiPasswordInput = lv_textarea_create(wifiPasswordPanel);
-lv_obj_set_width(wifiPasswordInput, LV_PCT(100));
-lv_obj_set_height(wifiPasswordInput, 42);
-lv_textarea_set_one_line(wifiPasswordInput, true);
-lv_textarea_set_password_mode(wifiPasswordInput, true);
-lv_textarea_set_placeholder_text(
-    wifiPasswordInput,
-    "Enter Wi-Fi Password"
-);
-lv_obj_align(
-    wifiPasswordInput,
-    LV_ALIGN_TOP_LEFT,
-    0,
-    35
-);
+    wifiSelectedSSIDLabel =
+        lv_label_create(wifiPasswordPanel);
 
-// Show / Hide Password Button
-lv_obj_t* showPasswordButton = lv_btn_create(wifiPasswordPanel);
-lv_obj_set_size(showPasswordButton, 125, 38);
-lv_obj_align(
-    showPasswordButton,
-    LV_ALIGN_BOTTOM_LEFT,
-    0,
-    -5
-);
+    lv_label_set_text(
+        wifiSelectedSSIDLabel,
+        "Selected Network"
+    );
+    styleLabel(wifiSelectedSSIDLabel, PICO_BLUE);
 
-lv_obj_add_event_cb(
-    showPasswordButton,
-    wifiPasswordToggleEvent,
-    LV_EVENT_CLICKED,
-    wifiPasswordInput
-);
+    lv_obj_align(
+        wifiSelectedSSIDLabel,
+        LV_ALIGN_TOP_LEFT,
+        0,
+        5
+    );
 
-lv_obj_t* showPasswordLabel = lv_label_create(showPasswordButton);
-lv_label_set_text(showPasswordLabel, "Show / Hide");
-lv_obj_center(showPasswordLabel);
+    wifiPasswordInput = lv_textarea_create(wifiPasswordPanel);
+    lv_obj_set_width(wifiPasswordInput, LV_PCT(100));
+    lv_obj_set_height(wifiPasswordInput, 42);
+    lv_textarea_set_one_line(wifiPasswordInput, true);
+    lv_textarea_set_password_mode(wifiPasswordInput, true);
 
+    lv_textarea_set_placeholder_text(
+        wifiPasswordInput,
+        "Enter Wi-Fi Password"
+    );
 
-// Connect Button
-lv_obj_t* connectButton = lv_btn_create(wifiPasswordPanel);
-lv_obj_set_size(connectButton, 125, 38);
-lv_obj_align(
-    connectButton,
-    LV_ALIGN_BOTTOM_RIGHT,
-    0,
-    -5
-);
+    lv_obj_align(
+        wifiPasswordInput,
+        LV_ALIGN_TOP_LEFT,
+        0,
+        35
+    );
 
-lv_obj_add_event_cb(
-    connectButton,
-    wifiConnectEvent,
-    LV_EVENT_CLICKED,
-    nullptr
-);
+    // Show / Hide Password Button
+    lv_obj_t* showPasswordButton =
+        lv_btn_create(wifiPasswordPanel);
 
-lv_obj_t* connectLabel = lv_label_create(connectButton);
-lv_label_set_text(connectLabel, "Connect");
-lv_obj_center(connectLabel);
-static void wifiNetworkSelectEvent(lv_event_t* e) {
-    int index = (int)(intptr_t)lv_event_get_user_data(e);
+    lv_obj_set_size(showPasswordButton, 125, 38);
 
-    if (index < 0 || index >= WiFiManagerPico::getNetworkCount()) {
-        return;
-    }
+    lv_obj_align(
+        showPasswordButton,
+        LV_ALIGN_BOTTOM_LEFT,
+        0,
+        -5
+    );
 
-    selectedWifiSSID = WiFiManagerPico::getNetworkSSID(index);
+    lv_obj_add_event_cb(
+        showPasswordButton,
+        wifiPasswordToggleEvent,
+        LV_EVENT_CLICKED,
+        wifiPasswordInput
+    );
 
-    if (wifiSelectedSSIDLabel != nullptr) {
-        lv_label_set_text(
-            wifiSelectedSSIDLabel,
-            selectedWifiSSID.c_str()
-        );
-    }
+    lv_obj_t* showPasswordLabel =
+        lv_label_create(showPasswordButton);
 
-    if (wifiPasswordPanel != nullptr) {
-        lv_obj_remove_flag(
-            wifiPasswordPanel,
-            LV_OBJ_FLAG_HIDDEN
-        );
-    }
+    lv_label_set_text(showPasswordLabel, "Show / Hide");
+    lv_obj_center(showPasswordLabel);
 
-    if (wifiPasswordInput != nullptr) {
-        lv_textarea_set_text(wifiPasswordInput, "");
-    }
+    // Connect Button
+    lv_obj_t* connectButton =
+        lv_btn_create(wifiPasswordPanel);
+
+    lv_obj_set_size(connectButton, 125, 38);
+
+    lv_obj_align(
+        connectButton,
+        LV_ALIGN_BOTTOM_RIGHT,
+        0,
+        -5
+    );
+
+    lv_obj_add_event_cb(
+        connectButton,
+        wifiConnectEvent,
+        LV_EVENT_CLICKED,
+        nullptr
+    );
+
+    lv_obj_t* connectLabel =
+        lv_label_create(connectButton);
+
+    lv_label_set_text(connectLabel, "Connect");
+    lv_obj_center(connectLabel);
 }
 
 static void updateNetworkList() {
+    if (networkList == nullptr) {
+        return;
+    }
+
+    lv_obj_clean(networkList);
+
+    int count = WiFiManagerPico::getNetworkCount();
+
+    if (count <= 0) {
+        lv_obj_t* label = lv_label_create(networkList);
+        lv_label_set_text(
+            label,
+            "No networks found. Scan again."
+        );
+        styleLabel(label, PICO_MUTED);
+        return;
+    }
+
+    for (int i = 0; i < count; i++) {
+        String ssid = WiFiManagerPico::getNetworkSSID(i);
+        int rssi = WiFiManagerPico::getNetworkRSSI(i);
+        bool secure = WiFiManagerPico::isNetworkSecure(i);
+
+        char text[120];
+
+        snprintf(
+            text,
+            sizeof(text),
+            "%s  |  %d dBm  |  %s",
+            ssid.length() > 0 ? ssid.c_str() : "Hidden Network",
+            rssi,
+            secure ? "Secured" : "Open"
+        );
+
+        lv_obj_t* item = lv_obj_create(networkList);
+
+        lv_obj_add_flag(item, LV_OBJ_FLAG_CLICKABLE);
+
+        lv_obj_add_event_cb(
+            item,
+            wifiNetworkSelectEvent,
+            LV_EVENT_CLICKED,
+            (void*)(intptr_t)i
+        );
+
+        lv_obj_set_width(item, LV_PCT(100));
+        lv_obj_set_height(item, 48);
+        styleCard(item);
+
+        lv_obj_t* label = lv_label_create(item);
+        lv_label_set_text(label, text);
+        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+        lv_obj_set_width(label, LV_PCT(95));
+        styleLabel(label, PICO_TEXT);
+        lv_obj_center(label);
+    }
+}
+
+// ============================================================
+// NETWORK STATUS
+// ============================================================
+
+static const char* getWiFiStatusText() {
+    if (!WiFiManagerPico::isEnabled()) {
+        return "Wi-Fi is OFF";
+    }
+
+    if (WiFiManagerPico::isConnecting()) {
+        return "Connecting...";
+    }
+
+    if (WiFiManagerPico::isConnected()) {
+        return "Connected";
+    }
+
+    return "Not connected";
+}
+
+static void updateWiFiStatus() {
+    if (wifiStatusLabel == nullptr) {
+        return;
+    }
+
+    lv_label_set_text(
+        wifiStatusLabel,
+        getWiFiStatusText()
+    );
+}
+
+// ============================================================
+// NETWORK PAGE
+// ============================================================
+
     if (networkList == nullptr) {
         return;
     }
