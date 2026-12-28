@@ -733,13 +733,18 @@ static void wifiConnectEvent(lv_event_t* e) {
         return;
     }
 
-    const char* password =
+    pendingWifiSSID = selectedWifiSSID;
+    pendingWifiPassword =
         lv_textarea_get_text(wifiPasswordInput);
 
+    wifiSavePending = false;
+
     if (WiFiManagerPico::connect(
-        selectedWifiSSID.c_str(),
-        password
+        pendingWifiSSID.c_str(),
+        pendingWifiPassword.c_str()
     )) {
+        wifiSavePending = true;
+
         if (wifiStatusLabel != nullptr) {
             lv_label_set_text(
                 wifiStatusLabel,
@@ -747,6 +752,9 @@ static void wifiConnectEvent(lv_event_t* e) {
             );
         }
     } else {
+        pendingWifiSSID = "";
+        pendingWifiPassword = "";
+
         if (wifiStatusLabel != nullptr) {
             lv_label_set_text(
                 wifiStatusLabel,
