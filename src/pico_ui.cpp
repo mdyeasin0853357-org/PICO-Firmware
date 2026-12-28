@@ -1069,6 +1069,7 @@ static void updateWiFiStatus() {
 // NETWORK PAGE
 // ============================================================
 
+static void updateNetworkList() {
     if (networkList == nullptr) {
         return;
     }
