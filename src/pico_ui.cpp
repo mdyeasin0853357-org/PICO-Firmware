@@ -950,6 +950,48 @@ lv_obj_align(
     35
 );
 
+// Show / Hide Password Button
+lv_obj_t* showPasswordButton = lv_btn_create(wifiPasswordPanel);
+lv_obj_set_size(showPasswordButton, 125, 38);
+lv_obj_align(
+    showPasswordButton,
+    LV_ALIGN_BOTTOM_LEFT,
+    0,
+    -5
+);
+
+lv_obj_add_event_cb(
+    showPasswordButton,
+    wifiPasswordToggleEvent,
+    LV_EVENT_CLICKED,
+    wifiPasswordInput
+);
+
+lv_obj_t* showPasswordLabel = lv_label_create(showPasswordButton);
+lv_label_set_text(showPasswordLabel, "Show / Hide");
+lv_obj_center(showPasswordLabel);
+
+
+// Connect Button
+lv_obj_t* connectButton = lv_btn_create(wifiPasswordPanel);
+lv_obj_set_size(connectButton, 125, 38);
+lv_obj_align(
+    connectButton,
+    LV_ALIGN_BOTTOM_RIGHT,
+    0,
+    -5
+);
+
+lv_obj_add_event_cb(
+    connectButton,
+    wifiConnectEvent,
+    LV_EVENT_CLICKED,
+    nullptr
+);
+
+lv_obj_t* connectLabel = lv_label_create(connectButton);
+lv_label_set_text(connectLabel, "Connect");
+lv_obj_center(connectLabel);
 static void wifiNetworkSelectEvent(lv_event_t* e) {
     int index = (int)(intptr_t)lv_event_get_user_data(e);
 
