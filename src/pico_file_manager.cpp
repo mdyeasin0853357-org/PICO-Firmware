@@ -6,11 +6,11 @@
 #include <Arduino.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 
 namespace PicoFileManager {
 
 static char currentPath[160] = "/PICO";
-
 static lv_obj_t *content = nullptr;
 static lv_obj_t *detailsLabel = nullptr;
 
@@ -28,6 +28,13 @@ static const lv_color_t BORDER = lv_color_hex(0xE1E6EF);
 
 static void renderList();
 
+struct DialogData {
+    char oldPath[160];
+    bool directory;
+    lv_obj_t *dialog;
+    lv_obj_t *input;
+};
+
 static lv_obj_t *makeLabel(
     lv_obj_t *parent,
     const char *text,
@@ -35,11 +42,9 @@ static lv_obj_t *makeLabel(
     uint16_t size
 ) {
     lv_obj_t *label = lv_label_create(parent);
-
     lv_label_set_text(label, text);
     lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(label, LV_PCT(100));
-
     lv_obj_set_style_text_color(label, color, 0);
 
     lv_obj_set_style_text_font(
@@ -61,28 +66,39 @@ static lv_obj_t *makeButton(
     void *data = nullptr
 ) {
     lv_obj_t *button = lv_button_create(parent);
-
     lv_obj_set_style_bg_color(button, color, 0);
-    lv_obj_set_style_radius(button, 12, 0);
-    lv_obj_set_style_pad_all(button, 8, 0);
+    lv_obj_set_style_radius(button, 10, 0);
+    lv_obj_set_style_pad_all(button, 7, 0);
 
     lv_obj_t *label = lv_label_create(button);
-
     lv_label_set_text(label, text);
     lv_obj_set_style_text_color(label, WHITE, 0);
-
     lv_obj_center(label);
 
     if (callback) {
         lv_obj_add_event_cb(
-            button,
-            callback,
-            LV_EVENT_CLICKED,
-            data
+            button, callback, LV_EVENT_CLICKED, data
         );
     }
 
     return button;
+}
+
+static lv_obj_t *createDialog(const char *title) {
+    lv_obj_t *dialog = lv_obj_create(lv_screen_active());
+    lv_obj_set_size(dialog, 285, 230);
+    lv_obj_center(dialog);
+    lv_obj_set_style_bg_color(dialog, WHITE, 0);
+    lv_obj_set_style_border_color(dialog, BORDER, 0);
+    lv_obj_set_style_radius(dialog, 16, 0);
+    lv_obj_set_style_pad_all(dialog, 12, 0);
+
+    makeLabel(dialog, title, TEXT, 20);
+    return dialog;
+}
+
+static void closeDialog(lv_obj_t *dialog) {
+    if (dialog) lv_obj_delete(dialog);
 }
 
 static bool makePath(
@@ -91,64 +107,24 @@ static bool makePath(
     const char *name
 ) {
     if (!name || !name[0]) return false;
-
-    if (strchr(name, '/') || strchr(name, '\\')) {
-        return false;
-    }
-
+    if (strchr(name, '/') || strchr(name, '\\')) return false;
     if (strcmp(name, ".") == 0 ||
-        strcmp(name, "..") == 0) {
-        return false;
-    }
+        strcmp(name, "..") == 0) return false;
+    if (strlen(name) >= 64) return false;
 
     int result = snprintf(
-        output,
-        outputSize,
-        "%s/%s",
-        currentPath,
-        name
+        output, outputSize, "%s/%s", currentPath, name
     );
 
-    return result > 0 &&
-           result < (int)outputSize;
+    return result > 0 && result < (int)outputSize;
 }
 
-// --------------------------------------------------
-// DIALOG
-// --------------------------------------------------
+static bool isPicoPackage(const char *name) {
+    if (!name) return false;
+    size_t length = strlen(name);
 
-static void closeDialog(lv_event_t *event) {
-    lv_obj_t *dialog = (lv_obj_t *)
-        lv_event_get_user_data(event);
-
-    if (dialog) lv_obj_delete(dialog);
-}
-
-static lv_obj_t *createDialog(const char *title) {
-    lv_obj_t *dialog = lv_obj_create(lv_screen_active());
-
-    lv_obj_set_size(dialog, 285, 220);
-    lv_obj_center(dialog);
-
-    lv_obj_set_style_bg_color(dialog, WHITE, 0);
-    lv_obj_set_style_border_color(dialog, BORDER, 0);
-    lv_obj_set_style_radius(dialog, 18, 0);
-
-    lv_obj_t *heading = makeLabel(
-        dialog,
-        title,
-        TEXT,
-        20
-    );
-
-    lv_obj_align(
-        heading,
-        LV_ALIGN_TOP_LEFT,
-        0,
-        0
-    );
-
-    return dialog;
+    return length >= 5 &&
+        strcmp(name + length - 5, ".pico") == 0;
 }
 
 // --------------------------------------------------
@@ -159,15 +135,12 @@ static void showDetails(int index) {
     if (index < 0 || index >= entryCount) return;
 
     PicoStorage::FileInfo &item = entries[index];
-
     char text[300];
 
     snprintf(
-        text,
-        sizeof(text),
+        text, sizeof(text),
         "Name: %s\nPath: %s\nType: %s\nSize: %llu bytes",
-        item.name,
-        item.path,
+        item.name, item.path,
         item.isDirectory ? "Folder" : "File",
         (unsigned long long)item.size
     );
@@ -193,7 +166,6 @@ static void entryEvent(lv_event_t *event) {
             entries[index].path,
             sizeof(currentPath)
         );
-
         renderList();
     } else {
         showDetails(index);
@@ -205,20 +177,14 @@ static void refreshEvent(lv_event_t *) {
 }
 
 static void parentEvent(lv_event_t *) {
-    if (strcmp(currentPath, "/PICO") == 0) {
-        return;
-    }
+    if (strcmp(currentPath, "/PICO") == 0) return;
 
     char *slash = strrchr(currentPath, '/');
 
     if (slash && slash != currentPath) {
         *slash = '\0';
     } else {
-        strlcpy(
-            currentPath,
-            "/PICO",
-            sizeof(currentPath)
-        );
+        strlcpy(currentPath, "/PICO", sizeof(currentPath));
     }
 
     renderList();
@@ -228,86 +194,78 @@ static void parentEvent(lv_event_t *) {
 // CREATE FOLDER
 // --------------------------------------------------
 
-static void createFolderEvent(lv_event_t *event) {
-    lv_obj_t *input = (lv_obj *)
+static void createFolderConfirm(lv_event_t *event) {
+    DialogData *data = (DialogData *)
         lv_event_get_user_data(event);
 
-    const char *name = lv_textarea_get_text(input);
+    if (!data) return;
 
+    const char *name = lv_textarea_get_text(data->input);
     char path[160];
 
-    if (!makePath(path, sizeof(path), name)) {
-        return;
+    if (makePath(path, sizeof(path), name) &&
+        !PicoStorage::fileExists(path)) {
+        PicoStorage::createFolder(path);
     }
 
-    if (PicoStorage::fileExists(path)) {
-        return;
-    }
-
-    if (PicoStorage::createFolder(path)) {
-        renderList();
-    }
+    lv_obj_t *dialog = data->dialog;
+    delete data;
+    closeDialog(dialog);
+    renderList();
 }
 
 static void newFolderEvent(lv_event_t *) {
     lv_obj_t *dialog = createDialog("New Folder");
-
     lv_obj_t *input = lv_textarea_create(dialog);
 
-    lv_obj_set_size(input, 245, 42);
-    lv_obj_align(input, LV_ALIGN_TOP_MID, 0, 48);
-
+    lv_obj_set_size(input, 250, 42);
+    lv_obj_align(input, LV_ALIGN_TOP_MID, 0, 42);
     lv_textarea_set_one_line(input, true);
-    lv_textarea_set_placeholder_text(
-        input,
-        "Folder name"
+    lv_textarea_set_placeholder_text(input, "Folder name");
+
+    DialogData *data = new DialogData();
+    memset(data, 0, sizeof(*data));
+    data->dialog = dialog;
+    data->input = input;
+
+    makeButton(
+        dialog, "Create", GREEN,
+        createFolderConfirm, data
     );
 
-    lv_obj_t *create = makeButton(
-        dialog,
-        "Create",
-        GREEN,
-        createFolderEvent,
-        input
+    makeButton(
+        dialog, "Cancel", BLUE,
+        [](lv_event_t *e) {
+            DialogData *d = (DialogData *)
+                lv_event_get_user_data(e);
+            if (!d) return;
+            lv_obj_t *dialog = d->dialog;
+            delete d;
+            closeDialog(dialog);
+        },
+        data
     );
-
-    lv_obj_set_size(create, 105, 40);
-    lv_obj_align(create, LV_ALIGN_BOTTOM_LEFT, 0, -5);
-
-    lv_obj_t *cancel = makeButton(
-        dialog,
-        "Cancel",
-        BLUE,
-        closeDialog,
-        dialog
-    );
-
-    lv_obj_set_size(cancel, 105, 40);
-    lv_obj_align(cancel, LV_ALIGN_BOTTOM_RIGHT, 0, -5);
 }
 
 // --------------------------------------------------
-// DELETE CONFIRMATION
+// DELETE
 // --------------------------------------------------
 
-struct DeleteData {
-    char path[160];
-    bool directory;
-};
-
-static void confirmDelete(lv_event_t *event) {
-    DeleteData *data = (DeleteData *)
+static void deleteConfirmEvent(lv_event_t *event) {
+    DialogData *data = (DialogData *)
         lv_event_get_user_data(event);
 
     if (!data) return;
 
     bool success = data->directory
-        ? PicoStorage::deleteEmptyFolder(data->path)
-        : PicoStorage::deleteFile(data->path);
+        ? PicoStorage::deleteEmptyFolder(data->oldPath)
+        : PicoStorage::deleteFile(data->oldPath);
 
-    if (success) {
-        renderList();
-    }
+    lv_obj_t *dialog = data->dialog;
+    delete data;
+    closeDialog(dialog);
+
+    if (success) renderList();
 }
 
 static void deleteEvent(lv_event_t *event) {
@@ -316,51 +274,74 @@ static void deleteEvent(lv_event_t *event) {
 
     if (index < 0 || index >= entryCount) return;
 
-    DeleteData *data = new DeleteData();
+    DialogData *data = new DialogData();
+    memset(data, 0, sizeof(*data));
 
     strlcpy(
-        data->path,
+        data->oldPath,
         entries[index].path,
-        sizeof(data->path)
+        sizeof(data->oldPath)
     );
 
     data->directory = entries[index].isDirectory;
 
     lv_obj_t *dialog = createDialog("Confirm Delete");
+    data->dialog = dialog;
 
     makeLabel(
         dialog,
-        "Are you sure you want to delete this item?",
-        MUTED,
-        14
+        data->directory
+            ? "Delete this empty folder?"
+            : "Delete this file?",
+        MUTED, 14
     );
 
-    lv_obj_t *confirm = makeButton(
-        dialog,
-        "Delete",
-        RED,
-        confirmDelete,
+    makeButton(
+        dialog, "Delete", RED,
+        deleteConfirmEvent, data
+    );
+
+    makeButton(
+        dialog, "Cancel", BLUE,
+        [](lv_event_t *e) {
+            DialogData *d = (DialogData *)
+                lv_event_get_user_data(e);
+            if (!d) return;
+            lv_obj_t *dialog = d->dialog;
+            delete d;
+            closeDialog(dialog);
+        },
         data
     );
-
-    lv_obj_set_size(confirm, 105, 40);
-    lv_obj_align(confirm, LV_ALIGN_BOTTOM_LEFT, 0, -5);
-
-    lv_obj_t *cancel = makeButton(
-        dialog,
-        "Cancel",
-        BLUE,
-        closeDialog,
-        dialog
-    );
-
-    lv_obj_set_size(cancel, 105, 40);
-    lv_obj_align(cancel, LV_ALIGN_BOTTOM_RIGHT, 0, -5);
 }
 
 // --------------------------------------------------
-// RENAME FILE
+// RENAME
 // --------------------------------------------------
+
+static void renameConfirmEvent(lv_event_t *event) {
+    DialogData *data = (DialogData *)
+        lv_event_get_user_data(event);
+
+    if (!data) return;
+
+    const char *name = lv_textarea_get_text(data->input);
+    char newPath[160];
+
+    bool success = false;
+
+    if (makePath(newPath, sizeof(newPath), name)) {
+        success = data->directory
+            ? PicoStorage::renameFolder(data->oldPath, newPath)
+            : PicoStorage::renameFile(data->oldPath, newPath);
+    }
+
+    lv_obj_t *dialog = data->dialog;
+    delete data;
+    closeDialog(dialog);
+
+    if (success) renderList();
+}
 
 static void renameEvent(lv_event_t *event) {
     int index = (int)(intptr_t)
@@ -368,63 +349,166 @@ static void renameEvent(lv_event_t *event) {
 
     if (index < 0 || index >= entryCount) return;
 
-    if (entries[index].isDirectory) return;
+    DialogData *data = new DialogData();
+    memset(data, 0, sizeof(*data));
 
-    lv_obj_t *dialog = createDialog("Rename File");
+    strlcpy(
+        data->oldPath,
+        entries[index].path,
+        sizeof(data->oldPath)
+    );
+
+    data->directory = entries[index].isDirectory;
+
+    lv_obj_t *dialog = createDialog("Rename");
+    data->dialog = dialog;
 
     lv_obj_t *input = lv_textarea_create(dialog);
+    data->input = input;
 
-    lv_obj_set_size(input, 245, 42);
-    lv_obj_align(input, LV_ALIGN_TOP_MID, 0, 48);
-
+    lv_obj_set_size(input, 250, 42);
+    lv_obj_align(input, LV_ALIGN_TOP_MID, 0, 42);
     lv_textarea_set_one_line(input, true);
     lv_textarea_set_text(input, entries[index].name);
 
-    char *oldPath = new char[160];
-
-    strlcpy(
-        oldPath,
-        entries[index].path,
-        160
+    makeButton(
+        dialog, "Rename", GREEN,
+        renameConfirmEvent, data
     );
 
-    lv_obj_t *rename = makeButton(
-        dialog,
-        "Rename",
-        GREEN,
+    makeButton(
+        dialog, "Cancel", BLUE,
         [](lv_event_t *e) {
-            lv_obj_t *input = (lv_obj *)
+            DialogData *d = (DialogData *)
                 lv_event_get_user_data(e);
-
-            const char *name = lv_textarea_get_text(input);
-
-            char newPath[160];
-
-            if (!makePath(newPath, sizeof(newPath), name)) {
-                return;
-            }
-
-            // Rename action is handled by its dedicated
-            // callback in the next integration step.
+            if (!d) return;
+            lv_obj_t *dialog = d->dialog;
+            delete d;
+            closeDialog(dialog);
         },
-        input
+        data
     );
+}
 
-    lv_obj_set_size(rename, 105, 40);
-    lv_obj_align(rename, LV_ALIGN_BOTTOM_LEFT, 0, -5);
+// --------------------------------------------------
+// TEXT PREVIEW
+// --------------------------------------------------
 
-    lv_obj_t *cancel = makeButton(
-        dialog,
-        "Cancel",
-        BLUE,
-        closeDialog,
+static void textPreviewEvent(lv_event_t *event) {
+    int index = (int)(intptr_t)
+        lv_event_get_user_data(event);
+
+    if (index < 0 || index >= entryCount) return;
+    if (entries[index].isDirectory) return;
+
+    String text;
+
+    if (!PicoStorage::readTextFile(
+        entries[index].path, text
+    )) return;
+
+    lv_obj_t *dialog = createDialog("Text Preview");
+    lv_obj_set_size(dialog, 300, 300);
+
+    lv_obj_t *preview = lv_textarea_create(dialog);
+    lv_obj_set_size(preview, 270, 205);
+    lv_obj_align(preview, LV_ALIGN_TOP_MID, 0, 38);
+
+    lv_textarea_set_text(preview, text.c_str());
+    lv_textarea_set_cursor_click_pos(preview, false);
+
+    makeButton(
+        dialog, "Close", BLUE,
+        [](lv_event_t *e) {
+            closeDialog(
+                (lv_obj_t *)lv_event_get_user_data(e)
+            );
+        },
         dialog
     );
+}
 
-    lv_obj_set_size(cancel, 105, 40);
-    lv_obj_align(cancel, LV_ALIGN_BOTTOM_RIGHT, 0, -5);
+// --------------------------------------------------
+// COPY FILE
+// --------------------------------------------------
 
-    (void)oldPath;
+static void copyConfirmEvent(lv_event_t *event) {
+    DialogData *data = (DialogData *)
+        lv_event_get_user_data(event);
+
+    if (!data) return;
+
+    const char *destination =
+        lv_textarea_get_text(data->input);
+
+    bool success = false;
+
+    if (destination[0] == '/') {
+        success = PicoStorage::copyFile(
+            data->oldPath, destination
+        );
+    }
+
+    lv_obj_t *dialog = data->dialog;
+    delete data;
+    closeDialog(dialog);
+
+    if (success) renderList();
+}
+
+static void copyEvent(lv_event_t *event) {
+    int index = (int)(intptr_t)
+        lv_event_get_user_data(event);
+
+    if (index < 0 || index >= entryCount) return;
+    if (entries[index].isDirectory) return;
+
+    DialogData *data = new DialogData();
+    memset(data, 0, sizeof(*data));
+
+    strlcpy(
+        data->oldPath,
+        entries[index].path,
+        sizeof(data->oldPath)
+    );
+
+    lv_obj_t *dialog = createDialog("Copy File");
+    data->dialog = dialog;
+
+    lv_obj_t *input = lv_textarea_create(dialog);
+    data->input = input;
+
+    lv_obj_set_size(input, 250, 45);
+    lv_obj_align(input, LV_ALIGN_TOP_MID, 0, 42);
+
+    lv_textarea_set_one_line(input, true);
+    lv_textarea_set_placeholder_text(
+        input, "/PICO/Files/copy.txt"
+    );
+
+    makeLabel(
+        dialog,
+        "Enter complete destination path.",
+        MUTED, 12
+    );
+
+    makeButton(
+        dialog, "Copy", GREEN,
+        copyConfirmEvent, data
+    );
+
+    makeButton(
+        dialog, "Cancel", BLUE,
+        [](lv_event_t *e) {
+            DialogData *d = (DialogData *)
+                lv_event_get_user_data(e);
+            if (!d) return;
+            lv_obj_t *dialog = d->dialog;
+            delete d;
+            closeDialog(dialog);
+        },
+        data
+    );
 }
 
 // --------------------------------------------------
@@ -439,8 +523,7 @@ static void storageInfoEvent(lv_event_t *) {
     char text[220];
 
     snprintf(
-        text,
-        sizeof(text),
+        text, sizeof(text),
         "SD CARD STORAGE\n\nTotal: %llu MB\nUsed: %llu MB\nFree: %llu MB",
         (unsigned long long)(info.totalBytes / 1048576),
         (unsigned long long)(info.usedBytes / 1048576),
@@ -448,23 +531,21 @@ static void storageInfoEvent(lv_event_t *) {
     );
 
     lv_obj_t *dialog = createDialog("Storage Info");
-
     makeLabel(dialog, text, TEXT, 16);
 
-    lv_obj_t *close = makeButton(
-        dialog,
-        "Close",
-        BLUE,
-        closeDialog,
+    makeButton(
+        dialog, "Close", BLUE,
+        [](lv_event_t *e) {
+            closeDialog(
+                (lv_obj_t *)lv_event_get_user_data(e)
+            );
+        },
         dialog
     );
-
-    lv_obj_set_size(close, 110, 40);
-    lv_obj_align(close, LV_ALIGN_BOTTOM_MID, 0, -5);
 }
 
 // --------------------------------------------------
-// PACKAGE INSTALLER
+// PACKAGE DETECTION
 // --------------------------------------------------
 
 static void packageEvent(lv_event_t *event) {
@@ -472,41 +553,30 @@ static void packageEvent(lv_event_t *event) {
         lv_event_get_user_data(event);
 
     if (index < 0 || index >= entryCount) return;
-
     if (entries[index].isDirectory) return;
-
-    const char *name = entries[index].name;
-
-    size_t length = strlen(name);
-
-    if (length < 6 ||
-        strcmp(name + length - 5, ".pico") != 0) {
-        return;
-    }
+    if (!isPicoPackage(entries[index].name)) return;
 
     lv_obj_t *dialog = createDialog("PICO Package");
 
     char text[220];
 
     snprintf(
-        text,
-        sizeof(text),
-        "Package: %s\n\nPICO package detected.\nPackage installation requires a verified package manifest and extraction support.",
-        name
+        text, sizeof(text),
+        "Package: %s\n\n.pico file detected.\nA validated manifest and extractor are required for installation.",
+        entries[index].name
     );
 
     makeLabel(dialog, text, TEXT, 14);
 
-    lv_obj_t *close = makeButton(
-        dialog,
-        "Close",
-        BLUE,
-        closeDialog,
+    makeButton(
+        dialog, "Close", BLUE,
+        [](lv_event_t *e) {
+            closeDialog(
+                (lv_obj_t *)lv_event_get_user_data(e)
+            );
+        },
         dialog
     );
-
-    lv_obj_set_size(close, 110, 40);
-    lv_obj_align(close, LV_ALIGN_BOTTOM_MID, 0, -5);
 }
 
 // --------------------------------------------------
@@ -521,32 +591,20 @@ static void renderList() {
 
     if (!PicoStorage::isReady()) {
         makeLabel(
-            content,
-            "SD Card is not ready.",
-            RED,
-            16
+            content, "SD Card is not ready.",
+            RED, 16
         );
-
         return;
     }
 
     lv_obj_t *toolbar = lv_obj_create(content);
 
     lv_obj_set_size(toolbar, LV_PCT(100), 48);
-
-    lv_obj_set_style_bg_opa(
-        toolbar,
-        LV_OPA_TRANSP,
-        0
-    );
-
+    lv_obj_set_style_bg_opa(toolbar, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(toolbar, 0, 0);
     lv_obj_set_style_pad_all(toolbar, 0, 0);
 
-    lv_obj_set_flex_flow(
-        toolbar,
-        LV_FLEX_FLOW_ROW
-    );
+    lv_obj_set_flex_flow(toolbar, LV_FLEX_FLOW_ROW);
 
     lv_obj_set_flex_align(
         toolbar,
@@ -556,50 +614,28 @@ static void renderList() {
     );
 
     if (strcmp(currentPath, "/PICO") != 0) {
-        makeButton(
-            toolbar,
-            "Back",
-            BLUE,
-            parentEvent
-        );
+        makeButton(toolbar, "Back", BLUE, parentEvent);
     }
 
-    makeButton(
-        toolbar,
-        "New Folder",
-        GREEN,
-        newFolderEvent
-    );
-
-    makeButton(
-        toolbar,
-        "Refresh",
-        BLUE,
-        refreshEvent
-    );
+    makeButton(toolbar, "New Folder", GREEN, newFolderEvent);
+    makeButton(toolbar, "Refresh", BLUE, refreshEvent);
 
     makeLabel(content, currentPath, TEXT, 16);
 
     int total = PicoStorage::getEntryCount(currentPath);
-
     if (total < 0) total = 0;
 
     entryCount = total > 40 ? 40 : total;
 
     for (int i = 0; i < entryCount; i++) {
         if (!PicoStorage::getEntry(
-            currentPath,
-            i,
-            entries[i]
-        )) {
-            continue;
-        }
+            currentPath, i, entries[i]
+        )) continue;
 
         char rowText[100];
 
         snprintf(
-            rowText,
-            sizeof(rowText),
+            rowText, sizeof(rowText),
             "%s %s",
             entries[i].isDirectory ? "[FOLDER]" : "[FILE]",
             entries[i].name
@@ -608,81 +644,62 @@ static void renderList() {
         lv_obj_t *row = lv_obj_create(content);
 
         lv_obj_set_width(row, LV_PCT(100));
-        lv_obj_set_height(row, 48);
+        lv_obj_set_height(row, LV_SIZE_CONTENT);
 
         lv_obj_set_style_bg_color(row, BG, 0);
         lv_obj_set_style_border_color(row, BORDER, 0);
         lv_obj_set_style_radius(row, 10, 0);
+        lv_obj_set_style_pad_all(row, 5, 0);
 
-        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(
-            row,
-            LV_FLEX_ALIGN_SPACE_BETWEEN,
-            LV_FLEX_ALIGN_CENTER,
-            LV_FLEX_ALIGN_CENTER
-        );
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_COLUMN);
 
-        lv_obj_t *open = makeButton(
-            row,
-            rowText,
+        makeButton(
+            row, rowText,
             entries[i].isDirectory ? GREEN : BLUE,
-            entryEvent,
-            (void *)(intptr_t)i
+            entryEvent, (void *)(intptr_t)i
         );
-
-        lv_obj_set_width(open, 125);
 
         if (!entries[i].isDirectory) {
-            size_t nameLength = strlen(entries[i].name);
-
-            if (nameLength >= 5 &&
-                strcmp(
-                    entries[i].name + nameLength - 5,
-                    ".pico"
-                ) == 0) {
-
-                makeButton(
-                    row,
-                    "Install",
-                    GREEN,
-                    packageEvent,
-                    (void *)(intptr_t)i
-                );
-            }
+            makeButton(
+                row, "Text Preview", BLUE,
+                textPreviewEvent, (void *)(intptr_t)i
+            );
 
             makeButton(
-                row,
-                "Rename",
-                BLUE,
-                renameEvent,
-                (void *)(intptr_t)i
+                row, "Copy", GREEN,
+                copyEvent, (void *)(intptr_t)i
             );
+
+            if (isPicoPackage(entries[i].name)) {
+                makeButton(
+                    row, "Install", GREEN,
+                    packageEvent, (void *)(intptr_t)i
+                );
+            }
         }
 
         makeButton(
-            row,
-            "Delete",
-            RED,
-            deleteEvent,
-            (void *)(intptr_t)i
+            row, "Rename", BLUE,
+            renameEvent, (void *)(intptr_t)i
+        );
+
+        makeButton(
+            row, "Delete", RED,
+            deleteEvent, (void *)(intptr_t)i
         );
     }
 
     if (total == 0) {
         makeLabel(
-            content,
-            "This folder is empty.",
-            MUTED,
-            14
+            content, "This folder is empty.",
+            MUTED, 14
         );
     }
 
     if (total > 40) {
         makeLabel(
-            content,
-            "Showing first 40 items.",
-            MUTED,
-            14
+            content, "Showing first 40 items.",
+            MUTED, 14
         );
     }
 
@@ -698,8 +715,7 @@ static void renderList() {
     detailsLabel = makeLabel(
         details,
         "Select a file to view details.",
-        TEXT,
-        14
+        TEXT, 14
     );
 
     makeButton(
@@ -733,8 +749,7 @@ void show(lv_obj_t *parent) {
     lv_obj_set_style_pad_all(content, 8, 0);
 
     lv_obj_set_flex_flow(
-        content,
-        LV_FLEX_FLOW_COLUMN
+        content, LV_FLEX_FLOW_COLUMN
     );
 
     lv_obj_set_style_pad_row(content, 8, 0);
