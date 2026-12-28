@@ -943,9 +943,19 @@ static void updateNetworkList() {
         );
 
         lv_obj_t* item = lv_obj_create(networkList);
-        lv_obj_set_width(item, LV_PCT(100));
-        lv_obj_set_height(item, 48);
-        styleCard(item);
+
+lv_obj_add_flag(item, LV_OBJ_FLAG_CLICKABLE);
+
+lv_obj_add_event_cb(
+    item,
+    wifiNetworkSelectEvent,
+    LV_EVENT_CLICKED,
+    (void*)(intptr_t)i
+);
+
+lv_obj_set_width(item, LV_PCT(100));
+lv_obj_set_height(item, 48);
+styleCard(item);
 
         lv_obj_t* label = lv_label_create(item);
         lv_label_set_text(label, text);
