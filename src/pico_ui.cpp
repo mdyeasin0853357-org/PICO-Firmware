@@ -708,6 +708,13 @@ static void showSettings() {
 // NETWORK EVENTS
 // ============================================================
 
+static const char* getWiFiStatusText();
+
+static void wifiToggleEvent(lv_event_t* e);
+static void wifiScanEvent(lv_event_t* e);
+static void wifiDisconnectEvent(lv_event_t* e);
+
+static void updateNetworkList();
 
 static void wifiPasswordToggleEvent(lv_event_t* e) {
     lv_obj_t* input = (lv_obj_t*)lv_event_get_user_data(e);
