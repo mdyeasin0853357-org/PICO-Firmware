@@ -1152,12 +1152,6 @@ static void updateWiFiStatus() {
     );
 }
 
-    lv_label_set_text(
-        wifiStatusLabel,
-        getWiFiStatusText()
-    );
-}
-
 // ============================================================
 // PART 3/5 — PAGE CONTENT AND STORAGE
 // ============================================================
