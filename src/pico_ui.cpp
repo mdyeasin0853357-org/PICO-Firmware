@@ -54,6 +54,14 @@ static bool displayReady = false;
 static bool touchReady = false;
 
 static unsigned long lastUpdate = 0;
+static lv_display_t* lvDisplay = nullptr;
+static uint16_t* drawBuffer = nullptr;
+
+// Wi-Fi Password UI
+static lv_obj_t* wifiPasswordPanel = nullptr;
+static lv_obj_t* wifiSelectedSSIDLabel = nullptr;
+static lv_obj_t* wifiPasswordInput = nullptr;
+static String selectedWifiSSID = "";
 
 // ============================================================
 // DISPLAY OBJECTS
