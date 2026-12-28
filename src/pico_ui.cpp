@@ -1076,61 +1076,6 @@ static void updateWiFiStatus() {
 // NETWORK PAGE
 // ============================================================
 
-static void updateNetworkList() {
-    if (networkList == nullptr) {
-        return;
-    }
-
-    lv_obj_clean(networkList);
-
-    int count = WiFiManagerPico::getNetworkCount();
-
-    if (count <= 0) {
-        lv_obj_t* label = lv_label_create(networkList);
-        lv_label_set_text(label, "No networks found. Scan again.");
-        styleLabel(label, PICO_MUTED);
-        return;
-    }
-
-    for (int i = 0; i < count; i++) {
-        String ssid = WiFiManagerPico::getNetworkSSID(i);
-        int rssi = WiFiManagerPico::getNetworkRSSI(i);
-        bool secure = WiFiManagerPico::isNetworkSecure(i);
-
-        char text[120];
-
-        snprintf(
-            text,
-            sizeof(text),
-            "%s  |  %d dBm  |  %s",
-            ssid.length() > 0 ? ssid.c_str() : "Hidden Network",
-            rssi,
-            secure ? "Secured" : "Open"
-        );
-
-        lv_obj_t* item = lv_obj_create(networkList);
-
-lv_obj_add_flag(item, LV_OBJ_FLAG_CLICKABLE);
-
-lv_obj_add_event_cb(
-    item,
-    wifiNetworkSelectEvent,
-    LV_EVENT_CLICKED,
-    (void*)(intptr_t)i
-);
-
-lv_obj_set_width(item, LV_PCT(100));
-lv_obj_set_height(item, 48);
-styleCard(item);
-
-        lv_obj_t* label = lv_label_create(item);
-        lv_label_set_text(label, text);
-        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-        lv_obj_set_width(label, LV_PCT(95));
-        styleLabel(label, PICO_TEXT);
-        lv_obj_center(label);
-    }
-}
 // ============================================================
 // PART 3/5 — PAGE CONTENT AND STORAGE
 // ============================================================
