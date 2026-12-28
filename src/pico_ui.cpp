@@ -882,6 +882,34 @@ static void showWiFi() {
     updateNetworkList();
 }
 
+static void wifiNetworkSelectEvent(lv_event_t* e) {
+    int index = (int)(intptr_t)lv_event_get_user_data(e);
+
+    if (index < 0 || index >= WiFiManagerPico::getNetworkCount()) {
+        return;
+    }
+
+    selectedWifiSSID = WiFiManagerPico::getNetworkSSID(index);
+
+    if (wifiSelectedSSIDLabel != nullptr) {
+        lv_label_set_text(
+            wifiSelectedSSIDLabel,
+            selectedWifiSSID.c_str()
+        );
+    }
+
+    if (wifiPasswordPanel != nullptr) {
+        lv_obj_remove_flag(
+            wifiPasswordPanel,
+            LV_OBJ_FLAG_HIDDEN
+        );
+    }
+
+    if (wifiPasswordInput != nullptr) {
+        lv_textarea_set_text(wifiPasswordInput, "");
+    }
+}
+
 static void updateNetworkList() {
     if (networkList == nullptr) {
         return;
