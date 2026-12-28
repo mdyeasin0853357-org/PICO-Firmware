@@ -37,4 +37,16 @@ namespace WiFiManagerPico {
   void stopHotspot();
   bool isHotspotActive();
 
+  // Saved Wi-Fi networks
+  bool saveNetwork(const char* ssid, const char* password);
+  bool removeSavedNetwork(const char* ssid);
+  int getSavedNetworkCount();
+  String getSavedNetworkSSID(int index);
+  bool connectSavedNetwork(int index);
+  void clearSavedNetworks();
+
+  // Hotspot information
+  int getHotspotClientCount();
+  String getHotspotIP();
+
 }
