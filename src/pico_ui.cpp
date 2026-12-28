@@ -1561,6 +1561,23 @@ static bool initializeDisplay() {
 // LVGL INITIALIZATION
 // ------------------------------------------------------------
 
+static void touchReadCallback(
+    lv_indev_t* indev,
+    lv_indev_data_t* data
+) {
+    (void)indev;
+
+    TouchPoint point;
+
+    if (touchReady && touch.read(point) && point.touched) {
+        data->state = LV_INDEV_STATE_PRESSED;
+        data->point.x = point.x;
+        data->point.y = point.y;
+    } else {
+        data->state = LV_INDEV_STATE_RELEASED;
+    }
+}
+
 static bool initializeLVGL() {
     lv_init();
 
@@ -1612,6 +1629,22 @@ static bool initializeLVGL() {
         LV_DISPLAY_RENDER_MODE_PARTIAL
     );
 
+    touchInput = lv_indev_create();
+
+    if (touchInput == nullptr) {
+        return false;
+    }
+
+    lv_indev_set_type(
+        touchInput,
+        LV_INDEV_TYPE_POINTER
+    );
+
+    lv_indev_set_read_cb(
+        touchInput,
+        touchReadCallback
+    );
+
     return true;
 }
 
@@ -1648,6 +1681,15 @@ void begin() {
     }
 
     Serial.println("[PICO] LVGL initialized");
+
+        touch.setRotation(0, SCREEN_W, SCREEN_H);
+    touchReady = touch.begin();
+
+    if (touchReady) {
+        Serial.println("[PICO] Touch initialized");
+    } else {
+        Serial.println("[PICO] Touch initialization failed");
+    }
 
     displayReady = true;
 
