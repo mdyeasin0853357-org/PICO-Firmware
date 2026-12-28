@@ -1632,51 +1632,34 @@ void begin() {
     currentPage = Page::HOME;
     previousPage = Page::HOME;
 
+    pinMode(PicoBoard::PIN_BACKLIGHT, OUTPUT);
+    digitalWrite(PicoBoard::PIN_BACKLIGHT, HIGH);
+
     if (!initializeDisplay()) {
-        Serial.println(
-            "[PICO] Display initialization failed"
-        );
+        Serial.println("[PICO] Display initialization failed");
         return;
     }
 
-    Serial.println(
-        "[PICO] Display initialized"
-    );
+    Serial.println("[PICO] Display initialized");
 
     if (!initializeLVGL()) {
-        Serial.println(
-            "[PICO] LVGL initialization failed"
-        );
+        Serial.println("[PICO] LVGL initialization failed");
         return;
     }
 
-    Serial.println(
-        "[PICO] LVGL initialized"
-    );
+    Serial.println("[PICO] LVGL initialized");
 
     displayReady = true;
 
     lv_obj_t* screen = lv_screen_active();
 
-    lv_obj_set_style_bg_color(
-        screen,
-        PICO_BG,
-        0
-    );
-
-    lv_obj_set_style_bg_opa(
-        screen,
-        LV_OPA_COVER,
-        0
-    );
+    lv_obj_set_style_bg_color(screen, PICO_BG, 0);
+    lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
 
     renderPage(currentPage);
 
-    Serial.println(
-        "[PICO] UI initialization complete"
-    );
+    Serial.println("[PICO] UI initialization complete");
 }
-
 // ------------------------------------------------------------
 // PUBLIC UPDATE
 // ------------------------------------------------------------
