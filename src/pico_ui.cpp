@@ -70,7 +70,7 @@ static uint16_t* drawBuffer = nullptr;
 // TOUCH OBJECT
 // ============================================================
 
-static JC3248W535_Touch touch;
+static lv_indev_t* touchInput = nullptr;
 
 // ============================================================
 // PAGE OBJECTS
