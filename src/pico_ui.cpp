@@ -700,8 +700,9 @@ static void showSettings() {
 // ============================================================
 
 static void wifiToggleEvent(lv_event_t* e) {
-    bool enabled = WiFiManagerPico::isEnabled();
+    (void)e;
 
+    bool enabled = WiFiManagerPico::isEnabled();
     WiFiManagerPico::setEnabled(!enabled);
 
     updateWiFiStatus();
@@ -711,6 +712,11 @@ static void wifiToggleEvent(lv_event_t* e) {
 static void wifiScanEvent(lv_event_t* e) {
     (void)e;
 
+    if (!WiFiManagerPico::isEnabled()) {
+        updateWiFiStatus();
+        return;
+    }
+
     WiFiManagerPico::scan();
     updateNetworkList();
     updateWiFiStatus();
@@ -719,10 +725,12 @@ static void wifiScanEvent(lv_event_t* e) {
 static void wifiDisconnectEvent(lv_event_t* e) {
     (void)e;
 
-    WiFiManagerPico::disconnect();
+    if (WiFiManagerPico::isConnected()) {
+        WiFiManagerPico::disconnect();
+    }
+
     updateWiFiStatus();
 }
-
 // ============================================================
 // NETWORK STATUS
 // ============================================================
