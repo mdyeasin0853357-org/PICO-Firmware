@@ -984,9 +984,9 @@ static void showWiFi() {
         styleLabel(name, PICO_TEXT);
         lv_obj_align(name, LV_ALIGN_LEFT_MID, 5, 0);
 
-        lv_obj_t* connectSaved = lv_btn_create(row);
-        lv_obj_set_size(connectSaved, 85, 32);
-        lv_obj_align(connectSaved, LV_ALIGN_RIGHT_MID, 0, 0);
+            lv_obj_t* connectSaved = lv_btn_create(row);
+        lv_obj_set_size(connectSaved, 75, 32);
+        lv_obj_align(connectSaved, LV_ALIGN_RIGHT_MID, -82, 0);
 
         lv_obj_add_event_cb(
             connectSaved,
@@ -1005,7 +1005,30 @@ static void showWiFi() {
         lv_obj_t* connectText = lv_label_create(connectSaved);
         lv_label_set_text(connectText, "Connect");
         lv_obj_center(connectText);
-    }
+
+        lv_obj_t* deleteSaved = lv_btn_create(row);
+        lv_obj_set_size(deleteSaved, 65, 32);
+        lv_obj_align(deleteSaved, LV_ALIGN_RIGHT_MID, 0, 0);
+
+        lv_obj_set_style_bg_color(deleteSaved, PICO_ORANGE, 0);
+
+        lv_obj_add_event_cb(
+            deleteSaved,
+            [](lv_event_t* e) {
+                int index = (int)(intptr_t)lv_event_get_user_data(e);
+                String ssid = WiFiManagerPico::getSavedNetworkSSID(index);
+
+                WiFiManagerPico::removeSavedNetwork(ssid.c_str());
+
+                openPage(Page::NETWORK);
+            },
+            LV_EVENT_CLICKED,
+            (void*)(intptr_t)i
+        );
+
+        lv_obj_t* deleteText = lv_label_create(deleteSaved);
+        lv_label_set_text(deleteText, "Delete");
+        lv_obj_center(deleteText);
 
     // Wi-Fi Password Panel
     wifiPasswordPanel = lv_obj_create(scroll);
