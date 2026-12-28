@@ -1029,7 +1029,9 @@ static void showWiFi() {
         lv_obj_t* deleteText = lv_label_create(deleteSaved);
         lv_label_set_text(deleteText, "Delete");
         lv_obj_center(deleteText);
-
+        
+    }
+    
     // Wi-Fi Password Panel
     wifiPasswordPanel = lv_obj_create(scroll);
     lv_obj_set_width(wifiPasswordPanel, LV_PCT(100));
