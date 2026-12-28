@@ -1,6 +1,128 @@
+
 #pragma once
 
+#include <Arduino.h>
+#include <stdint.h>
+#include <FS.h>
+
 namespace PicoStorage {
-  void begin();
-  void update();
-}
+
+// --------------------------------------------------
+// FILE INFORMATION
+// --------------------------------------------------
+
+struct FileInfo {
+    char name[64];
+    char path[160];
+
+    bool isDirectory;
+
+    uint64_t size;
+};
+
+// --------------------------------------------------
+// STORAGE INFORMATION
+// --------------------------------------------------
+
+struct StorageInfo {
+    uint64_t totalBytes;
+    uint64_t usedBytes;
+    uint64_t freeBytes;
+
+    bool ready;
+};
+
+// --------------------------------------------------
+// INITIALIZATION
+// --------------------------------------------------
+
+void begin();
+void update();
+
+bool isReady();
+
+// --------------------------------------------------
+// STORAGE INFORMATION
+// --------------------------------------------------
+
+bool getStorageInfo(StorageInfo &info);
+
+// --------------------------------------------------
+// FOLDER OPERATIONS
+// --------------------------------------------------
+
+bool createFolder(const char *path);
+
+bool renameFolder(
+    const char *oldPath,
+    const char *newPath
+);
+
+bool deleteEmptyFolder(const char *path);
+
+// --------------------------------------------------
+// DIRECTORY LISTING
+// --------------------------------------------------
+
+int getEntryCount(const char *path);
+
+bool getEntry(
+    const char *path,
+    uint16_t index,
+    FileInfo &info
+);
+
+// --------------------------------------------------
+// FILE INFORMATION
+// --------------------------------------------------
+
+bool fileExists(const char *path);
+
+uint64_t getFileSize(const char *path);
+
+// --------------------------------------------------
+// TEXT FILE OPERATIONS
+// --------------------------------------------------
+
+bool readTextFile(
+    const char *path,
+    String &content
+);
+
+bool writeTextFile(
+    const char *path,
+    const char *content
+);
+
+// --------------------------------------------------
+// FILE COPY / MOVE / RENAME
+// --------------------------------------------------
+
+bool copyFile(
+    const char *source,
+    const char *destination
+);
+
+bool moveFile(
+    const char *source,
+    const char *destination
+);
+
+bool renameFile(
+    const char *oldPath,
+    const char *newPath
+);
+
+// --------------------------------------------------
+// DELETE
+// --------------------------------------------------
+
+bool deleteFile(const char *path);
+
+// --------------------------------------------------
+// BINARY FILE ACCESS
+// --------------------------------------------------
+
+File openReadFile(const char *path);
+
+} // namespace PicoStorage
