@@ -62,7 +62,10 @@ static lv_obj_t* wifiPasswordPanel = nullptr;
 static lv_obj_t* wifiSelectedSSIDLabel = nullptr;
 static lv_obj_t* wifiPasswordInput = nullptr;
 static String selectedWifiSSID = "";
+
 static bool wifiSavePending = false;
+static String pendingWifiSSID = "";
+static String pendingWifiPassword = "";
 
 // ============================================================
 // DISPLAY OBJECTS
