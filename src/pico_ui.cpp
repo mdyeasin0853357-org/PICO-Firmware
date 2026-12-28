@@ -746,6 +746,53 @@ static void wifiConnectEvent(lv_event_t* e) {
     }
 }
 
+static void wifiToggleEvent(lv_event_t* e) {
+    (void)e;
+
+    bool enabled = !WiFiManagerPico::isEnabled();
+    WiFiManagerPico::setEnabled(enabled);
+
+    if (wifiStatusLabel != nullptr) {
+        lv_label_set_text(
+            wifiStatusLabel,
+            enabled ? "Wi-Fi enabled" : "Wi-Fi disabled"
+        );
+    }
+
+    if (enabled) {
+        updateNetworkList();
+    }
+}
+
+static void wifiScanEvent(lv_event_t* e) {
+    (void)e;
+
+    if (!WiFiManagerPico::isEnabled()) {
+        WiFiManagerPico::setEnabled(true);
+    }
+
+    int count = WiFiManagerPico::scan();
+
+    updateNetworkList();
+
+    if (wifiStatusLabel != nullptr) {
+        lv_label_set_text(
+            wifiStatusLabel,
+            count >= 0 ? "Scanning networks..." : "Scan failed"
+        );
+    }
+}
+
+static void wifiDisconnectEvent(lv_event_t* e) {
+    (void)e;
+
+    WiFiManagerPico::disconnect();
+
+    if (wifiStatusLabel != nullptr) {
+        lv_label_set_text(wifiStatusLabel, "Disconnected");
+    }
+}
+
 static void wifiNetworkSelectEvent(lv_event_t* e) {
     int index = (int)(intptr_t)lv_event_get_user_data(e);
 
