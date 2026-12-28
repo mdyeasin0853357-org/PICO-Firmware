@@ -880,7 +880,43 @@ static void showWiFi() {
     lv_obj_set_style_border_width(networkList, 0, 0);
 
     updateNetworkList();
-}
+} 
+// Wi-Fi Password Panel
+wifiPasswordPanel = lv_obj_create(scroll);
+lv_obj_set_width(wifiPasswordPanel, LV_PCT(100));
+lv_obj_set_height(wifiPasswordPanel, 150);
+styleCard(wifiPasswordPanel);
+
+lv_obj_add_flag(
+    wifiPasswordPanel,
+    LV_OBJ_FLAG_HIDDEN
+);
+
+wifiSelectedSSIDLabel = lv_label_create(wifiPasswordPanel);
+lv_label_set_text(wifiSelectedSSIDLabel, "Selected Network");
+styleLabel(wifiSelectedSSIDLabel, PICO_BLUE);
+lv_obj_align(
+    wifiSelectedSSIDLabel,
+    LV_ALIGN_TOP_LEFT,
+    0,
+    5
+);
+
+wifiPasswordInput = lv_textarea_create(wifiPasswordPanel);
+lv_obj_set_width(wifiPasswordInput, LV_PCT(100));
+lv_obj_set_height(wifiPasswordInput, 42);
+lv_textarea_set_one_line(wifiPasswordInput, true);
+lv_textarea_set_password_mode(wifiPasswordInput, true);
+lv_textarea_set_placeholder_text(
+    wifiPasswordInput,
+    "Enter Wi-Fi Password"
+);
+lv_obj_align(
+    wifiPasswordInput,
+    LV_ALIGN_TOP_LEFT,
+    0,
+    35
+);
 
 static void wifiNetworkSelectEvent(lv_event_t* e) {
     int index = (int)(intptr_t)lv_event_get_user_data(e);
