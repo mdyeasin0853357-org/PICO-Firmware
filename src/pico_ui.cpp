@@ -1747,6 +1747,7 @@ static void showRemainingPage(Page page) {
 // MAIN PAGE RENDERER
 // ============================================================
 
+
 static void renderPage(Page page) {
     if (!displayReady) {
         return;
@@ -1769,6 +1770,10 @@ static void renderPage(Page page) {
             showWiFi();
             break;
 
+        case Page::FILE_MANAGER:
+            PicoFileManager::show();
+            break;
+
         case Page::APPS:
         case Page::SECURITY:
         case Page::PRIVACY:
@@ -1783,6 +1788,7 @@ static void renderPage(Page page) {
             break;
     }
 }
+
 // ============================================================
 // PART 5/5 — DISPLAY AND LVGL INITIALIZATION
 // ============================================================
