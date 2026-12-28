@@ -737,11 +737,17 @@ static void wifiConnectEvent(lv_event_t* e) {
         password
     )) {
         if (wifiStatusLabel != nullptr) {
-            lv_label_set_text(wifiStatusLabel, "Connecting...");
+            lv_label_set_text(
+                wifiStatusLabel,
+                "Connecting..."
+            );
         }
     } else {
         if (wifiStatusLabel != nullptr) {
-            lv_label_set_text(wifiStatusLabel, "Connection failed");
+            lv_label_set_text(
+                wifiStatusLabel,
+                "Connection failed"
+            );
         }
     }
 }
