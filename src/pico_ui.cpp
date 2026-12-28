@@ -1117,6 +1117,23 @@ static void updateWiFiStatus() {
         return;
     }
 
+    if (WiFiManagerPico::isConnected()) {
+
+        if (wifiSavePending) {
+            const char* password =
+                wifiPasswordInput != nullptr
+                ? lv_textarea_get_text(wifiPasswordInput)
+                : "";
+
+            WiFiManagerPico::saveNetwork(
+                selectedWifiSSID.c_str(),
+                password
+            );
+
+            wifiSavePending = false;
+        }
+    }
+
     lv_label_set_text(
         wifiStatusLabel,
         getWiFiStatusText()
