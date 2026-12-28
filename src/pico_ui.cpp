@@ -1131,19 +1131,26 @@ static void updateWiFiStatus() {
     if (WiFiManagerPico::isConnected()) {
 
         if (wifiSavePending) {
-            const char* password =
-                wifiPasswordInput != nullptr
-                ? lv_textarea_get_text(wifiPasswordInput)
-                : "";
 
-            WiFiManagerPico::saveNetwork(
-                selectedWifiSSID.c_str(),
-                password
-            );
+            if (WiFiManagerPico::getSSID() == pendingWifiSSID) {
 
-            wifiSavePending = false;
+                WiFiManagerPico::saveNetwork(
+                    pendingWifiSSID.c_str(),
+                    pendingWifiPassword.c_str()
+                );
+
+                pendingWifiSSID = "";
+                pendingWifiPassword = "";
+                wifiSavePending = false;
+            }
         }
     }
+
+    lv_label_set_text(
+        wifiStatusLabel,
+        getWiFiStatusText()
+    );
+}
 
     lv_label_set_text(
         wifiStatusLabel,
