@@ -28,9 +28,9 @@ void setup() {
 }
 
 void loop() {
-  PicoStorage::update();
-  WiFiManagerPico::update();
-  PicoUI::update();
+    PicoStorage::update();
+    WiFiManagerPico::update();
+    PicoUI::update();
 
-  delay(5);
+    delay(5);
 }
