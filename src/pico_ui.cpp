@@ -2033,12 +2033,11 @@ void begin() {
 // ------------------------------------------------------------
 
 void update() {
-    if (!displayReady) {
-        return;
-    }
+    if (!displayReady) return;
 
     lv_timer_handler();
-    WiFiManagerPico::update();
+
+    // Wi-Fi update is handled by main.cpp
 
     if (millis() - lastUpdate >= 2000) {
         lastUpdate = millis();
