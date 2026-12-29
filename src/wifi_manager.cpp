@@ -4,683 +4,534 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <Preferences.h>
+#include <esp_wifi.h>
 #include <string.h>
-#include <stdio.h>
 
 namespace WiFiManagerPico {
 
-  // ============================================================
-  // INTERNAL VARIABLES
-  // ============================================================
+static Preferences prefs;
 
-  static bool wifiEnabled = true;
-  static bool hotspotActive = false;
-  static bool connecting = false;
-  static bool preferencesReady = false;
+static bool wifiEnabled = true;
+static bool hotspotActive = false;
+static bool repeaterEnabled = false;
+static bool connecting = false;
+static bool prefsReady = false;
 
-  static int networkCount = 0;
+static unsigned long connectStartTime = 0;
+static unsigned long lastStatusCheck = 0;
 
-  static unsigned long connectStartedAt = 0;
-  static unsigned long lastStatusCheck = 0;
+static const char* DEFAULT_AP_SSID = "PICO-Hotspot";
+static const char* DEFAULT_AP_PASS = "PICO12345";
 
-  static wl_status_t previousStatus = WL_IDLE_STATUS;
+static String hotspotSSID = DEFAULT_AP_SSID;
+static String hotspotPassword = DEFAULT_AP_PASS;
 
-  // Saved network storage
-  static Preferences wifiPreferences;
+static String savedSSID[10];
+static String savedPassword[10];
+static int savedCount = 0;
 
-  static const int MAX_SAVED_NETWORKS = 5;
+static String scannedSSID[30];
+static int scannedRSSI[30];
+static bool scannedSecure[30];
+static int scannedCount = 0;
 
-  struct SavedNetwork {
-    String ssid;
-    String password;
-  };
+// --------------------------------------------------
+// Preferences
+// --------------------------------------------------
 
-  static SavedNetwork savedNetworks[MAX_SAVED_NETWORKS];
-  static int savedNetworkCount = 0;
+static void loadSavedNetworks() {
+    savedCount = 0;
 
-  // ============================================================
-  // INTERNAL HELPERS
-  // ============================================================
+    if (!prefsReady) return;
 
-  static void makeSSIDKey(int index, char* key, size_t size) {
-    snprintf(key, size, "ssid%d", index);
-  }
-
-  static void makePasswordKey(int index, char* key, size_t size) {
-    snprintf(key, size, "pass%d", index);
-  }
-
-  static void loadSavedNetworks() {
-
-    savedNetworkCount = 0;
-
-    if (!preferencesReady) {
-      return;
-    }
-
-    int count = wifiPreferences.getInt("count", 0);
-
+    int count = prefs.getInt("wifi_count", 0);
     if (count < 0) count = 0;
-    if (count > MAX_SAVED_NETWORKS) {
-      count = MAX_SAVED_NETWORKS;
-    }
+    if (count > 10) count = 10;
 
     for (int i = 0; i < count; i++) {
+        String keySSID = "ssid" + String(i);
+        String keyPASS = "pass" + String(i);
 
-      char ssidKey[16];
-      char passwordKey[16];
+        String ssid = prefs.getString(keySSID.c_str(), "");
+        String pass = prefs.getString(keyPASS.c_str(), "");
 
-      makeSSIDKey(i, ssidKey, sizeof(ssidKey));
-      makePasswordKey(i, passwordKey, sizeof(passwordKey));
-
-      String ssid = wifiPreferences.getString(ssidKey, "");
-
-      if (ssid.length() == 0) {
-        continue;
-      }
-
-      savedNetworks[savedNetworkCount].ssid = ssid;
-
-      savedNetworks[savedNetworkCount].password =
-        wifiPreferences.getString(passwordKey, "");
-
-      savedNetworkCount++;
+        if (ssid.length() > 0) {
+            savedSSID[savedCount] = ssid;
+            savedPassword[savedCount] = pass;
+            savedCount++;
+        }
     }
+}
 
-    Serial.printf(
-      "[WiFi] Loaded %d saved network(s).\n",
-      savedNetworkCount
-    );
-  }
+static void saveNetworksToFlash() {
+    if (!prefsReady) return;
 
-  static void writeSavedNetworks() {
+    prefs.putInt("wifi_count", savedCount);
 
-    if (!preferencesReady) {
-      return;
+    for (int i = 0; i < savedCount; i++) {
+        String keySSID = "ssid" + String(i);
+        String keyPASS = "pass" + String(i);
+
+        prefs.putString(keySSID.c_str(), savedSSID[i]);
+        prefs.putString(keyPASS.c_str(), savedPassword[i]);
     }
+}
 
-    for (int i = 0; i < MAX_SAVED_NETWORKS; i++) {
+static void loadHotspotConfig() {
+    if (!prefsReady) return;
 
-      char ssidKey[16];
-      char passwordKey[16];
+    hotspotSSID = prefs.getString("ap_ssid", DEFAULT_AP_SSID);
+    hotspotPassword = prefs.getString("ap_pass", DEFAULT_AP_PASS);
 
-      makeSSIDKey(i, ssidKey, sizeof(ssidKey));
-      makePasswordKey(i, passwordKey, sizeof(passwordKey));
+    if (hotspotSSID.length() == 0)
+        hotspotSSID = DEFAULT_AP_SSID;
 
-      if (i < savedNetworkCount) {
+    if (hotspotPassword.length() < 8)
+        hotspotPassword = DEFAULT_AP_PASS;
+}
 
-        wifiPreferences.putString(
-          ssidKey,
-          savedNetworks[i].ssid
-        );
+// --------------------------------------------------
+// Initialization
+// --------------------------------------------------
 
-        wifiPreferences.putString(
-          passwordKey,
-          savedNetworks[i].password
-        );
+void begin() {
+    prefsReady = prefs.begin("pico_wifi", false);
 
-      } else {
+    loadSavedNetworks();
+    loadHotspotConfig();
 
-        wifiPreferences.remove(ssidKey);
-        wifiPreferences.remove(passwordKey);
-      }
-    }
-
-    wifiPreferences.putInt("count", savedNetworkCount);
-  }
-
-  // ============================================================
-  // INITIALIZATION
-  // ============================================================
-
-  void begin() {
-
-    preferencesReady = wifiPreferences.begin(
-      "pico_wifi",
-      false
-    );
-
-    if (preferencesReady) {
-      loadSavedNetworks();
-    } else {
-      Serial.println("[WiFi] Preferences initialization failed.");
-    }
-
-    WiFi.mode(WIFI_STA);
+    WiFi.persistent(false);
     WiFi.setAutoReconnect(true);
+    WiFi.mode(WIFI_STA);
 
     wifiEnabled = true;
     hotspotActive = false;
+    repeaterEnabled = false;
     connecting = false;
+}
 
-    // Try the previously saved network after startup
-    if (savedNetworkCount > 0) {
+// --------------------------------------------------
+// Main update
+// --------------------------------------------------
 
-      int lastIndex = preferencesReady
-        ? wifiPreferences.getInt("last", 0)
-        : 0;
+void update() {
+    if (!wifiEnabled) return;
 
-      if (lastIndex < 0 || lastIndex >= savedNetworkCount) {
-        lastIndex = 0;
-      }
+    unsigned long now = millis();
 
-      Serial.println("[WiFi] Trying saved network...");
+    if (connecting) {
+        wl_status_t status = WiFi.status();
 
-      WiFi.begin(
-        savedNetworks[lastIndex].ssid.c_str(),
-        savedNetworks[lastIndex].password.c_str()
-      );
+        if (status == WL_CONNECTED) {
+            connecting = false;
 
-      connecting = true;
-      connectStartedAt = millis();
+            String currentSSID = WiFi.SSID();
+
+            for (int i = 0; i < savedCount; i++) {
+                if (savedSSID[i] == currentSSID) {
+                    prefs.putString("last_ssid", currentSSID);
+                    break;
+                }
+            }
+        }
+
+        if (now - connectStartTime > 20000) {
+            connecting = false;
+        }
     }
 
-    Serial.println("[WiFi] Manager initialized.");
-  }
+    if (now - lastStatusCheck >= 1000) {
+        lastStatusCheck = now;
 
-  // ============================================================
-  // WI-FI ON / OFF
-  // ============================================================
-
-  void setEnabled(bool enabled) {
-
-    if (enabled == wifiEnabled) {
-      return;
+        if (repeaterEnabled &&
+            WiFi.status() != WL_CONNECTED) {
+            // AP remains active while upstream reconnects.
+            WiFi.reconnect();
+        }
     }
+}
+
+// --------------------------------------------------
+// Wi-Fi Enable / Disable
+// --------------------------------------------------
+
+void setEnabled(bool enabled) {
+    wifiEnabled = enabled;
 
     if (!enabled) {
+        WiFi.disconnect(true, false);
+        WiFi.softAPdisconnect(true);
+        WiFi.mode(WIFI_OFF);
 
-      WiFi.disconnect();
-      WiFi.softAPdisconnect(true);
-      WiFi.mode(WIFI_OFF);
-
-      hotspotActive = false;
-      connecting = false;
-      networkCount = 0;
-      wifiEnabled = false;
-
-      Serial.println("[WiFi] Disabled.");
-
+        hotspotActive = false;
+        repeaterEnabled = false;
+        connecting = false;
     } else {
-
-      WiFi.mode(WIFI_STA);
-      WiFi.setAutoReconnect(true);
-
-      wifiEnabled = true;
-
-      Serial.println("[WiFi] Enabled.");
+        WiFi.mode(WIFI_STA);
+        WiFi.setAutoReconnect(true);
     }
-  }
+}
 
-  bool isEnabled() {
+bool isEnabled() {
     return wifiEnabled;
-  }
+}
 
-  // ============================================================
-  // NETWORK SCANNING
-  // ============================================================
+// --------------------------------------------------
+// Scan Networks
+// --------------------------------------------------
 
-  int scan() {
+int scan() {
+    if (!wifiEnabled || hotspotActive) return -1;
 
-    if (!wifiEnabled || hotspotActive) {
-      Serial.println("[WiFi] Scan unavailable.");
-      return -1;
+    WiFi.mode(WIFI_STA);
+
+    int count = WiFi.scanNetworks(false, true);
+
+    scannedCount = 0;
+
+    if (count < 0) return count;
+
+    for (int i = 0; i < count && i < 30; i++) {
+        scannedSSID[i] = WiFi.SSID(i);
+        scannedRSSI[i] = WiFi.RSSI(i);
+        scannedSecure[i] =
+            WiFi.encryptionType(i) != WIFI_AUTH_OPEN;
+
+        scannedCount++;
     }
-
-    Serial.println("[WiFi] Scanning...");
 
     WiFi.scanDelete();
 
-    networkCount = WiFi.scanNetworks(false, false);
+    return scannedCount;
+}
 
-    if (networkCount < 0) {
+int getNetworkCount() {
+    return scannedCount;
+}
 
-      networkCount = 0;
+String getNetworkSSID(int index) {
+    if (index < 0 || index >= scannedCount) return "";
+    return scannedSSID[index];
+}
 
-      Serial.println("[WiFi] Scan failed.");
+int getNetworkRSSI(int index) {
+    if (index < 0 || index >= scannedCount) return 0;
+    return scannedRSSI[index];
+}
 
-      return -1;
-    }
+bool isNetworkSecure(int index) {
+    if (index < 0 || index >= scannedCount) return false;
+    return scannedSecure[index];
+}
 
-    Serial.printf(
-      "[WiFi] Found %d network(s).\n",
-      networkCount
-    );
+// --------------------------------------------------
+// Connect / Disconnect
+// --------------------------------------------------
 
-    for (int i = 0; i < networkCount; i++) {
+bool connect(const char* ssid, const char* password) {
+    if (!wifiEnabled || ssid == nullptr || password == nullptr)
+        return false;
 
-      Serial.printf(
-        "%d: %s | %d dBm | %s\n",
-        i + 1,
-        WiFi.SSID(i).c_str(),
-        WiFi.RSSI(i),
-        WiFi.encryptionType(i) == WIFI_AUTH_OPEN
-          ? "Open"
-          : "Protected"
-      );
-    }
+    if (strlen(ssid) == 0) return false;
 
-    return networkCount;
-  }
-
-  int getNetworkCount() {
-    return networkCount;
-  }
-
-  String getNetworkSSID(int index) {
-
-    if (index < 0 || index >= networkCount) {
-      return "";
-    }
-
-    return WiFi.SSID(index);
-  }
-
-  int getNetworkRSSI(int index) {
-
-    if (index < 0 || index >= networkCount) {
-      return 0;
-    }
-
-    return WiFi.RSSI(index);
-  }
-
-  bool isNetworkSecure(int index) {
-
-    if (index < 0 || index >= networkCount) {
-      return false;
-    }
-
-    return WiFi.encryptionType(index) != WIFI_AUTH_OPEN;
-  }
-
-  // ============================================================
-  // WI-FI CONNECTION
-  // ============================================================
-
-  bool connect(
-    const char* ssid,
-    const char* password
-  ) {
-
-    if (
-      !wifiEnabled ||
-      ssid == nullptr ||
-      strlen(ssid) == 0
-    ) {
-      Serial.println("[WiFi] Invalid connection request.");
-      return false;
-    }
-
-    if (hotspotActive) {
-      WiFi.softAPdisconnect(true);
-      hotspotActive = false;
-    }
+    if (repeaterEnabled) stopRepeater();
 
     WiFi.mode(WIFI_STA);
+    WiFi.disconnect(false, false);
+    delay(100);
 
-    WiFi.disconnect();
-
-    delay(150);
-
-    Serial.printf(
-      "[WiFi] Connecting to %s...\n",
-      ssid
-    );
-
-    WiFi.begin(
-      ssid,
-      password != nullptr ? password : ""
-    );
+    WiFi.begin(ssid, password);
 
     connecting = true;
-    connectStartedAt = millis();
+    connectStartTime = millis();
 
     return true;
-  }
+}
 
-  void disconnect() {
-
-    WiFi.disconnect();
-
+void disconnect() {
     connecting = false;
+    WiFi.disconnect(false, false);
+}
 
-    Serial.println("[WiFi] Disconnected.");
-  }
+bool isConnected() {
+    return wifiEnabled && WiFi.status() == WL_CONNECTED;
+}
 
-  bool isConnected() {
-
-    return wifiEnabled &&
-           WiFi.status() == WL_CONNECTED;
-  }
-
-  bool isConnecting() {
+bool isConnecting() {
     return connecting;
-  }
+}
 
-  String getSSID() {
-
-    if (!isConnected()) {
-      return "";
-    }
-
+String getSSID() {
+    if (!isConnected()) return "";
     return WiFi.SSID();
-  }
+}
 
-  String getIP() {
-
-    if (!isConnected()) {
-      return "";
-    }
-
+String getIP() {
+    if (!isConnected()) return "";
     return WiFi.localIP().toString();
-  }
+}
 
-  int getRSSI() {
-
-    if (!isConnected()) {
-      return 0;
-    }
-
+int getRSSI() {
+    if (!isConnected()) return 0;
     return WiFi.RSSI();
-  }
+}
 
-  // ============================================================
-  // SAVED WI-FI NETWORKS
-  // ============================================================
+// --------------------------------------------------
+// Saved Networks
+// --------------------------------------------------
 
-  bool saveNetwork(
-    const char* ssid,
-    const char* password
-  ) {
-
-    if (
-      !preferencesReady ||
-      ssid == nullptr ||
-      strlen(ssid) == 0
-    ) {
-      return false;
-    }
-
-    int index = -1;
-
-    // Check whether network already exists
-    for (int i = 0; i < savedNetworkCount; i++) {
-
-      if (savedNetworks[i].ssid == ssid) {
-        index = i;
-        break;
-      }
-    }
-
-    // Add a new network
-    if (index == -1) {
-
-      if (savedNetworkCount >= MAX_SAVED_NETWORKS) {
-        Serial.println("[WiFi] Saved network limit reached.");
+bool saveNetwork(const char* ssid, const char* password) {
+    if (!prefsReady || ssid == nullptr || password == nullptr)
         return false;
-      }
 
-      index = savedNetworkCount;
-      savedNetworkCount++;
+    if (strlen(ssid) == 0) return false;
+
+    for (int i = 0; i < savedCount; i++) {
+        if (savedSSID[i] == ssid) {
+            savedPassword[i] = password;
+            saveNetworksToFlash();
+            return true;
+        }
     }
 
-    savedNetworks[index].ssid = ssid;
+    if (savedCount >= 10) return false;
 
-    savedNetworks[index].password =
-      password != nullptr ? password : "";
+    savedSSID[savedCount] = ssid;
+    savedPassword[savedCount] = password;
+    savedCount++;
 
-    writeSavedNetworks();
-
-    Serial.println("[WiFi] Network saved.");
+    saveNetworksToFlash();
 
     return true;
-  }
+}
 
-  bool removeSavedNetwork(const char* ssid) {
+bool removeSavedNetwork(const char* ssid) {
+    if (!prefsReady || ssid == nullptr) return false;
 
-    if (
-      !preferencesReady ||
-      ssid == nullptr
-    ) {
-      return false;
+    for (int i = 0; i < savedCount; i++) {
+        if (savedSSID[i] == ssid) {
+            for (int j = i; j < savedCount - 1; j++) {
+                savedSSID[j] = savedSSID[j + 1];
+                savedPassword[j] = savedPassword[j + 1];
+            }
+
+            savedCount--;
+            saveNetworksToFlash();
+            return true;
+        }
     }
 
-    int index = -1;
+    return false;
+}
 
-    for (int i = 0; i < savedNetworkCount; i++) {
+int getSavedNetworkCount() {
+    return savedCount;
+}
 
-      if (savedNetworks[i].ssid == ssid) {
-        index = i;
-        break;
-      }
-    }
+String getSavedNetworkSSID(int index) {
+    if (index < 0 || index >= savedCount) return "";
+    return savedSSID[index];
+}
 
-    if (index == -1) {
-      return false;
-    }
-
-    for (int i = index; i < savedNetworkCount - 1; i++) {
-      savedNetworks[i] = savedNetworks[i + 1];
-    }
-
-    savedNetworkCount--;
-
-    savedNetworks[savedNetworkCount].ssid = "";
-    savedNetworks[savedNetworkCount].password = "";
-
-    writeSavedNetworks();
-
-    Serial.println("[WiFi] Saved network removed.");
-
-    return true;
-  }
-
-  int getSavedNetworkCount() {
-    return savedNetworkCount;
-  }
-
-  String getSavedNetworkSSID(int index) {
-
-    if (
-      index < 0 ||
-      index >= savedNetworkCount
-    ) {
-      return "";
-    }
-
-    return savedNetworks[index].ssid;
-  }
-
-  bool connectSavedNetwork(int index) {
-
-    if (
-      !wifiEnabled ||
-      index < 0 ||
-      index >= savedNetworkCount
-    ) {
-      return false;
-    }
-
-    if (preferencesReady) {
-      wifiPreferences.putInt("last", index);
-    }
+bool connectSavedNetwork(int index) {
+    if (index < 0 || index >= savedCount) return false;
 
     return connect(
-      savedNetworks[index].ssid.c_str(),
-      savedNetworks[index].password.c_str()
+        savedSSID[index].c_str(),
+        savedPassword[index].c_str()
     );
-  }
+}
 
-  void clearSavedNetworks() {
+void clearSavedNetworks() {
+    savedCount = 0;
 
-    if (!preferencesReady) {
-      return;
-    }
+    if (!prefsReady) return;
 
-    savedNetworkCount = 0;
+    prefs.clear();
+    loadHotspotConfig();
+}
 
-    for (int i = 0; i < MAX_SAVED_NETWORKS; i++) {
-      savedNetworks[i].ssid = "";
-      savedNetworks[i].password = "";
-    }
+// --------------------------------------------------
+// Hotspot
+// --------------------------------------------------
 
-    writeSavedNetworks();
+bool startHotspot(const char* ssid, const char* password) {
+    if (!wifiEnabled || ssid == nullptr || password == nullptr)
+        return false;
 
-    wifiPreferences.remove("last");
+    if (strlen(ssid) == 0 || strlen(password) < 8)
+        return false;
 
-    Serial.println("[WiFi] Saved networks cleared.");
-  }
+    if (repeaterEnabled) stopRepeater();
 
-  // ============================================================
-  // HOTSPOT
-  // ============================================================
-
-  bool startHotspot(
-    const char* ssid,
-    const char* password
-  ) {
-
-    if (
-      !wifiEnabled ||
-      ssid == nullptr ||
-      password == nullptr ||
-      strlen(ssid) == 0 ||
-      strlen(password) < 8
-    ) {
-
-      Serial.println("[WiFi] Invalid hotspot settings.");
-
-      return false;
-    }
-
-    WiFi.disconnect();
-
+    WiFi.disconnect(false, false);
     WiFi.mode(WIFI_AP);
 
-    hotspotActive = WiFi.softAP(
-      ssid,
-      password
-    );
+    bool result = WiFi.softAP(ssid, password);
 
-    if (hotspotActive) {
+    if (result) {
+        hotspotSSID = ssid;
+        hotspotPassword = password;
+        hotspotActive = true;
 
-      wifiEnabled = true;
-      connecting = false;
-
-      Serial.println("[WiFi] Hotspot started.");
-
-      Serial.print("[WiFi] Hotspot IP: ");
-      Serial.println(WiFi.softAPIP());
-
-    } else {
-
-      Serial.println("[WiFi] Hotspot failed.");
+        if (prefsReady) {
+            prefs.putString("ap_ssid", hotspotSSID);
+            prefs.putString("ap_pass", hotspotPassword);
+        }
     }
 
-    return hotspotActive;
-  }
+    return result;
+}
 
-  void stopHotspot() {
+void stopHotspot() {
+    if (repeaterEnabled) {
+        stopRepeater();
+        return;
+    }
 
     WiFi.softAPdisconnect(true);
-
     hotspotActive = false;
-
-    WiFi.mode(WIFI_STA);
-
-    wifiEnabled = true;
-
-    Serial.println("[WiFi] Hotspot stopped.");
-  }
-
-  bool isHotspotActive() {
-    return hotspotActive;
-  }
-
-  int getHotspotClientCount() {
-
-    if (!hotspotActive) {
-      return 0;
-    }
-
-    return WiFi.softAPgetStationNum();
-  }
-
-  String getHotspotIP() {
-
-    if (!hotspotActive) {
-      return "";
-    }
-
-    return WiFi.softAPIP().toString();
-  }
-
-  // ============================================================
-  // CONNECTION STATUS UPDATE
-  // ============================================================
-
-  void update() {
-
-    if (!wifiEnabled || hotspotActive) {
-      return;
-    }
-
-    wl_status_t currentStatus = WiFi.status();
-
-    if (currentStatus == WL_CONNECTED) {
-
-      connecting = false;
-
-    } else if (connecting) {
-
-      if (millis() - connectStartedAt >= 20000) {
-
-        connecting = false;
-
-        Serial.println("[WiFi] Connection timeout.");
-      }
-    }
-
-    if (millis() - lastStatusCheck >= 3000) {
-
-      lastStatusCheck = millis();
-
-      if (currentStatus != previousStatus) {
-
-        previousStatus = currentStatus;
-
-        if (currentStatus == WL_CONNECTED) {
-
-          connecting = false;
-
-          Serial.println("[WiFi] Connected.");
-
-          Serial.print("[WiFi] SSID: ");
-          Serial.println(WiFi.SSID());
-
-          Serial.print("[WiFi] IP: ");
-          Serial.println(WiFi.localIP());
-
-          // Remember the connected saved network
-          for (int i = 0; i < savedNetworkCount; i++) {
-
-            if (savedNetworks[i].ssid == WiFi.SSID()) {
-
-              if (preferencesReady) {
-                wifiPreferences.putInt("last", i);
-              }
-
-              break;
-            }
-          }
-
-        } else if (!connecting) {
-
-          Serial.println("[WiFi] Not connected.");
-        }
-      }
-    }
-  }
-
 }
+
+bool isHotspotActive() {
+    return hotspotActive;
+}
+
+bool setHotspotConfig(const char* ssid, const char* password) {
+    if (ssid == nullptr || password == nullptr) return false;
+    if (strlen(ssid) == 0 || strlen(password) < 8) return false;
+
+    hotspotSSID = ssid;
+    hotspotPassword = password;
+
+    if (prefsReady) {
+        prefs.putString("ap_ssid", hotspotSSID);
+        prefs.putString("ap_pass", hotspotPassword);
+    }
+
+    if (hotspotActive) {
+        if (repeaterEnabled) return false;
+        return startHotspot(ssid, password);
+    }
+
+    return true;
+}
+
+String getHotspotSSID() {
+    return hotspotSSID;
+}
+
+String getHotspotIP() {
+    if (!hotspotActive) return "";
+    return WiFi.softAPIP().toString();
+}
+
+int getHotspotClientCount() {
+    if (!hotspotActive) return 0;
+    return WiFi.softAPgetStationNum();
+}
+
+// --------------------------------------------------
+// Repeater: AP + STA
+// --------------------------------------------------
+
+bool startRepeater(
+    const char* upstreamSSID,
+    const char* upstreamPassword,
+    const char* apSSID,
+    const char* apPassword
+) {
+    if (!wifiEnabled ||
+        upstreamSSID == nullptr ||
+        upstreamPassword == nullptr ||
+        apSSID == nullptr ||
+        apPassword == nullptr)
+        return false;
+
+    if (strlen(upstreamSSID) == 0 ||
+        strlen(apSSID) == 0 ||
+        strlen(apPassword) < 8)
+        return false;
+
+    WiFi.disconnect(false, false);
+    WiFi.softAPdisconnect(true);
+
+    WiFi.mode(WIFI_AP_STA);
+    delay(100);
+
+    bool apResult = WiFi.softAP(apSSID, apPassword);
+
+    if (!apResult) {
+        WiFi.mode(WIFI_STA);
+        return false;
+    }
+
+    WiFi.begin(upstreamSSID, upstreamPassword);
+
+    hotspotSSID = apSSID;
+    hotspotPassword = apPassword;
+
+    hotspotActive = true;
+    repeaterEnabled = true;
+    connecting = true;
+    connectStartTime = millis();
+
+    return true;
+}
+
+void stopRepeater() {
+    WiFi.softAPdisconnect(true);
+    WiFi.disconnect(false, false);
+
+    repeaterEnabled = false;
+    hotspotActive = false;
+    connecting = false;
+
+    if (wifiEnabled)
+        WiFi.mode(WIFI_STA);
+}
+
+bool isRepeaterEnabled() {
+    return repeaterEnabled;
+}
+
+bool isRepeaterConnected() {
+    return repeaterEnabled && WiFi.status() == WL_CONNECTED;
+}
+
+// NAT forwarding is not implemented in this file.
+bool isInternetSharingActive() {
+    return false;
+}
+
+// --------------------------------------------------
+// Connected Device Information
+// --------------------------------------------------
+
+int getClientCount() {
+    if (!hotspotActive) return 0;
+    return WiFi.softAPgetStationNum();
+}
+
+bool getClientInfo(int index, ClientInfo& info) {
+    if (!hotspotActive || index < 0) return false;
+
+    wifi_sta_list_t stationList = {};
+
+    esp_err_t result = esp_wifi_ap_get_sta_list(&stationList);
+
+    if (result != ESP_OK) return false;
+    if (index >= stationList.num) return false;
+
+    memcpy(
+        info.mac,
+        stationList.sta[index].mac,
+        6
+    );
+
+    info.rssi = stationList.sta[index].rssi;
+
+    return true;
+}
+
+} // namespace WiFiManagerPico
