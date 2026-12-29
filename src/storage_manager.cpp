@@ -1,189 +1,202 @@
-
-#include "wifi_manager.h"
+#include "storage_manager.h"
+#include "board_config.h"
 
 #include <Arduino.h>
-#include <WiFi.h>
-#include <Preferences.h>
-#include <esp_wifi.h>
+#include <SPI.h>
+#include <SD.h>
 #include <string.h>
 #include <stdio.h>
 
-#if defined(CONFIG_LWIP_IP_NAPT) && __has_include("lwip/lwip_napt.h")
-#include "lwip/lwip_napt.h"
-#define PICO_NAPT_AVAILABLE 1
-#else
-#define PICO_NAPT_AVAILABLE 0
-#endif
+namespace PicoStorage {
 
-namespace WiFiManagerPico {
+static SPIClass sdSPI(HSPI);
 
-static constexpr int MAX_SAVED_NETWORKS = 5;
-static constexpr unsigned long CONNECT_TIMEOUT = 25000;
+static bool sdReady = false;
+static unsigned long lastStatusLog = 0;
 
-struct SavedNetwork {
-    String ssid;
-    String password;
+static constexpr size_t MAX_TEXT_SIZE = 16384;
+static constexpr size_t MAX_PATH_SIZE = 160;
+
+static const char* DEFAULT_FOLDERS[] = {
+    "/PICO",
+    "/PICO/Settings",
+    "/PICO/Apps",
+    "/PICO/Games",
+    "/PICO/Models",
+    "/PICO/Study",
+    "/PICO/Media",
+    "/PICO/Photos",
+    "/PICO/Videos",
+    "/PICO/Music",
+    "/PICO/Files",
+    "/PICO/Downloads",
+    "/PICO/Notes",
+    "/PICO/History",
+    "/PICO/Backups"
 };
 
-static Preferences prefs;
-static SavedNetwork saved[MAX_SAVED_NETWORKS];
+static constexpr int DEFAULT_FOLDER_COUNT =
+    sizeof(DEFAULT_FOLDERS) / sizeof(DEFAULT_FOLDERS[0]);
 
-static int savedCount = 0;
-static int networkCount = 0;
+// ============================================================
+// PATH VALIDATION
+// ============================================================
 
-static bool enabled = true;
-static bool hotspotActive = false;
-static bool connecting = false;
-static bool repeaterActive = false;
-static bool sharingActive = false;
+static bool validPath(const char* path) {
 
-static String hotspotName = "PICO_HOTSPOT";
-static String hotspotPassword = "PICO12345";
+    if (path == nullptr) return false;
 
-static String upstreamName;
-static String upstreamPassword;
+    size_t length = strlen(path);
 
-static unsigned long connectStarted = 0;
-static unsigned long lastStatusCheck = 0;
-
-static bool prefsReady = false;
-static bool naptStarted = false;
-
-static void makeKey(
-    const char* prefix,
-    int index,
-    char* output,
-    size_t size
-) {
-    snprintf(output, size, "%s%d", prefix, index);
-}
-
-static void loadNetworks() {
-    savedCount = 0;
-
-    if (!prefsReady) return;
-
-    int count = prefs.getInt("count", 0);
-
-    if (count < 0) count = 0;
-    if (count > MAX_SAVED_NETWORKS) {
-        count = MAX_SAVED_NETWORKS;
+    if (length == 0 || length >= MAX_PATH_SIZE) {
+        return false;
     }
 
-    for (int i = 0; i < count; i++) {
-        char ssidKey[16];
-        char passKey[16];
+    if (path[0] != '/') return false;
 
-        makeKey("ssid", i, ssidKey, sizeof(ssidKey));
-        makeKey("pass", i, passKey, sizeof(passKey));
+    if (strstr(path, "..") != nullptr) return false;
 
-        String ssid = prefs.getString(ssidKey, "");
+    if (strchr(path, '\\') != nullptr) return false;
 
-        if (ssid.length() == 0) continue;
+    if (strstr(path, "//") != nullptr) return false;
 
-        saved[savedCount].ssid = ssid;
-        saved[savedCount].password =
-            prefs.getString(passKey, "");
-
-        savedCount++;
-    }
-
-    hotspotName = prefs.getString(
-        "ap_name", "PICO_HOTSPOT"
-    );
-
-    hotspotPassword = prefs.getString(
-        "ap_pass", "PICO12345"
-    );
-}
-
-static void writeNetworks() {
-    if (!prefsReady) return;
-
-    for (int i = 0; i < MAX_SAVED_NETWORKS; i++) {
-        char ssidKey[16];
-        char passKey[16];
-
-        makeKey("ssid", i, ssidKey, sizeof(ssidKey));
-        makeKey("pass", i, passKey, sizeof(passKey));
-
-        if (i < savedCount) {
-            prefs.putString(ssidKey, saved[i].ssid);
-            prefs.putString(passKey, saved[i].password);
-        } else {
-            prefs.remove(ssidKey);
-            prefs.remove(passKey);
-        }
-    }
-
-    prefs.putInt("count", savedCount);
-}
-
-static void enableSharing() {
-#if PICO_NAPT_AVAILABLE
-    if (!hotspotActive || !WiFi.isConnected()) {
-        sharingActive = false;
-        return;
-    }
-
-    // Enable NAT on the SoftAP interface.
-    ip_napt_enable_no(WIFI_IF_AP, 1);
-
-    naptStarted = true;
-    sharingActive = true;
-
-    Serial.println("[WiFi] NAT sharing enabled.");
-#else
-    sharingActive = false;
-
-    Serial.println(
-        "[WiFi] NAT unavailable: LWIP NAPT is not enabled."
-    );
-#endif
-}
-
-static void disableSharing() {
-#if PICO_NAPT_AVAILABLE
-    if (naptStarted) {
-        ip_napt_enable_no(WIFI_IF_AP, 0);
-    }
-#endif
-
-    naptStarted = false;
-    sharingActive = false;
-}
-
-static bool startAPInternal(
-    const char* ssid,
-    const char* password
-) {
     if (
-        ssid == nullptr ||
-        password == nullptr ||
-        strlen(ssid) == 0 ||
-        strlen(password) < 8
+        strcmp(path, "/PICO") != 0 &&
+        strncmp(path, "/PICO/", 6) != 0
     ) {
         return false;
     }
 
-    WiFi.mode(WIFI_AP_STA);
+    return true;
+}
 
-    bool result = WiFi.softAP(
-        ssid,
-        password
-    );
+static bool protectedPath(const char* path) {
 
-    hotspotActive = result;
+    if (path == nullptr) return true;
 
-    if (result) {
-        hotspotName = ssid;
-        hotspotPassword = password;
-
-        Serial.print("[WiFi] AP IP: ");
-        Serial.println(WiFi.softAPIP());
+    if (strcmp(path, "/PICO") == 0) {
+        return true;
     }
 
+    if (strcmp(path, "/PICO/Settings") == 0) {
+        return true;
+    }
+
+    return false;
+}
+
+static bool pathExists(const char* path) {
+
+    if (!sdReady || !validPath(path)) {
+        return false;
+    }
+
+    return SD.exists(path);
+}
+
+static bool isDirectoryPath(const char* path) {
+
+    if (!pathExists(path)) return false;
+
+    File file = SD.open(path);
+
+    if (!file) return false;
+
+    bool result = file.isDirectory();
+
+    file.close();
+
     return result;
+}
+
+static bool parentExists(const char* path) {
+
+    if (path == nullptr) return false;
+
+    char parent[MAX_PATH_SIZE];
+
+    strncpy(parent, path, sizeof(parent) - 1);
+    parent[sizeof(parent) - 1] = '\0';
+
+    char* slash = strrchr(parent, '/');
+
+    if (slash == nullptr) return false;
+
+    if (slash == parent) {
+        return false;
+    }
+
+    *slash = '\0';
+
+    return isDirectoryPath(parent);
+}
+
+// ============================================================
+// INTERNAL DIRECTORY CREATION
+// ============================================================
+
+static bool createFolderInternal(const char* path) {
+
+    if (!sdReady || !validPath(path)) {
+        return false;
+    }
+
+    if (SD.exists(path)) {
+        return isDirectoryPath(path);
+    }
+
+    char current[MAX_PATH_SIZE] = {0};
+
+    size_t length = strlen(path);
+
+    for (size_t i = 0; i < length; i++) {
+
+        current[i] = path[i];
+
+        if (path[i] == '/' && i == 0) {
+            continue;
+        }
+
+        if (path[i] == '/' || i == length - 1) {
+
+            current[i + 1] = '\0';
+
+            if (!SD.exists(current)) {
+
+                if (!SD.mkdir(current)) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    return isDirectoryPath(path);
+}
+
+// ============================================================
+// FILE SIZE
+// ============================================================
+
+static uint64_t internalFileSize(const char* path) {
+
+    if (!sdReady || !validPath(path)) {
+        return 0;
+    }
+
+    File file = SD.open(path, FILE_READ);
+
+    if (!file) return 0;
+
+    if (file.isDirectory()) {
+        file.close();
+        return 0;
+    }
+
+    uint64_t size = file.size();
+
+    file.close();
+
+    return size;
 }
 
 // ============================================================
@@ -191,513 +204,58 @@ static bool startAPInternal(
 // ============================================================
 
 void begin() {
-    prefsReady = prefs.begin("pico_wifi", false);
 
-    if (prefsReady) {
-        loadNetworks();
-    }
+    sdReady = false;
 
-    WiFi.persistent(false);
-    WiFi.setAutoReconnect(true);
-    WiFi.mode(WIFI_STA);
+    Serial.println("[Storage] Initializing SD card...");
 
-    enabled = true;
-    hotspotActive = false;
-    connecting = false;
-    repeaterActive = false;
+    sdSPI.begin(
+        PicoBoard::PIN_SD_SCK,
+        PicoBoard::PIN_SD_MISO,
+        PicoBoard::PIN_SD_MOSI,
+        PicoBoard::PIN_SD_CS
+    );
 
-    if (savedCount > 0) {
-        int index = prefsReady
-            ? prefs.getInt("last", 0)
-            : 0;
+    if (
+        !SD.begin(
+            PicoBoard::PIN_SD_CS,
+            sdSPI,
+            4000000
+        )
+    ) {
 
-        if (index < 0 || index >= savedCount) {
-            index = 0;
-        }
+        Serial.println("[Storage] SD initialization failed.");
 
-        WiFi.begin(
-            saved[index].ssid.c_str(),
-            saved[index].password.c_str()
-        );
-
-        connecting = true;
-        connectStarted = millis();
-    }
-
-    Serial.println("[WiFi] Initialized.");
-}
-
-// ============================================================
-// POWER
-// ============================================================
-
-void setEnabled(bool value) {
-    if (enabled == value) return;
-
-    if (!value) {
-        disableSharing();
-
-        WiFi.disconnect();
-        WiFi.softAPdisconnect(true);
-        WiFi.mode(WIFI_OFF);
-
-        enabled = false;
-        hotspotActive = false;
-        connecting = false;
-        repeaterActive = false;
-        networkCount = 0;
-
-        Serial.println("[WiFi] Disabled.");
+        sdReady = false;
         return;
     }
 
-    enabled = true;
-    WiFi.mode(WIFI_STA);
-    WiFi.setAutoReconnect(true);
+    uint8_t cardType = SD.cardType();
 
-    Serial.println("[WiFi] Enabled.");
-}
+    if (cardType == CARD_NONE) {
 
-bool isEnabled() {
-    return enabled;
-}
+        Serial.println("[Storage] No SD card detected.");
 
-// ============================================================
-// SCANNING
-// ============================================================
+        SD.end();
 
-int scan() {
-    if (!enabled) return -1;
-
-    Serial.println("[WiFi] Scanning...");
-
-    WiFi.scanDelete();
-
-    int result = WiFi.scanNetworks(false, false);
-
-    if (result < 0) {
-        networkCount = 0;
-        return -1;
+        sdReady = false;
+        return;
     }
 
-    networkCount = result;
+    sdReady = true;
 
-    for (int i = 0; i < networkCount; i++) {
-        Serial.printf(
-            "%d: %s | %d dBm\n",
-            i + 1,
-            WiFi.SSID(i).c_str(),
-            WiFi.RSSI(i)
-        );
-    }
+    Serial.println("[Storage] SD card initialized.");
 
-    return networkCount;
-}
+    for (int i = 0; i < DEFAULT_FOLDER_COUNT; i++) {
 
-int getNetworkCount() {
-    return networkCount;
-}
+        if (!createFolderInternal(DEFAULT_FOLDERS[i])) {
 
-String getNetworkSSID(int index) {
-    if (index < 0 || index >= networkCount) return "";
-    return WiFi.SSID(index);
-}
-
-int getNetworkRSSI(int index) {
-    if (index < 0 || index >= networkCount) return 0;
-    return WiFi.RSSI(index);
-}
-
-bool isNetworkSecure(int index) {
-    if (index < 0 || index >= networkCount) return false;
-    return WiFi.encryptionType(index) != WIFI_AUTH_OPEN;
-}
-
-// ============================================================
-// CONNECTION
-// ============================================================
-
-bool connect(
-    const char* ssid,
-    const char* password
-) {
-    if (
-        !enabled ||
-        ssid == nullptr ||
-        strlen(ssid) == 0
-    ) {
-        return false;
-    }
-
-    if (hotspotActive) {
-        disableSharing();
-        WiFi.mode(WIFI_AP_STA);
-    } else {
-        WiFi.mode(WIFI_STA);
-    }
-
-    WiFi.disconnect(false, false);
-    delay(100);
-
-    WiFi.begin(
-        ssid,
-        password != nullptr ? password : ""
-    );
-
-    connecting = true;
-    connectStarted = millis();
-
-    Serial.printf("[WiFi] Connecting to %s\n", ssid);
-
-    return true;
-}
-
-void disconnect() {
-    WiFi.disconnect();
-
-    connecting = false;
-    disableSharing();
-
-    Serial.println("[WiFi] Disconnected.");
-}
-
-bool isConnected() {
-    return enabled && WiFi.status() == WL_CONNECTED;
-}
-
-bool isConnecting() {
-    return connecting;
-}
-
-String getSSID() {
-    return isConnected() ? WiFi.SSID() : "";
-}
-
-String getIP() {
-    return isConnected()
-        ? WiFi.localIP().toString()
-        : "";
-}
-
-int getRSSI() {
-    return isConnected() ? WiFi.RSSI() : 0;
-}
-
-// ============================================================
-// SAVED NETWORKS
-// ============================================================
-
-bool saveNetwork(
-    const char* ssid,
-    const char* password
-) {
-    if (
-        !prefsReady ||
-        ssid == nullptr ||
-        strlen(ssid) == 0
-    ) {
-        return false;
-    }
-
-    int index = -1;
-
-    for (int i = 0; i < savedCount; i++) {
-        if (saved[i].ssid == ssid) {
-            index = i;
-            break;
+            Serial.print("[Storage] Folder creation failed: ");
+            Serial.println(DEFAULT_FOLDERS[i]);
         }
     }
 
-    if (index < 0) {
-        if (savedCount >= MAX_SAVED_NETWORKS) {
-            return false;
-        }
-
-        index = savedCount++;
-    }
-
-    saved[index].ssid = ssid;
-    saved[index].password =
-        password != nullptr ? password : "";
-
-    writeNetworks();
-
-    return true;
-}
-
-bool removeSavedNetwork(const char* ssid) {
-    if (!prefsReady || ssid == nullptr) return false;
-
-    int index = -1;
-
-    for (int i = 0; i < savedCount; i++) {
-        if (saved[i].ssid == ssid) {
-            index = i;
-            break;
-        }
-    }
-
-    if (index < 0) return false;
-
-    for (int i = index; i < savedCount - 1; i++) {
-        saved[i] = saved[i + 1];
-    }
-
-    savedCount--;
-
-    saved[savedCount].ssid = "";
-    saved[savedCount].password = "";
-
-    writeNetworks();
-
-    return true;
-}
-
-int getSavedNetworkCount() {
-    return savedCount;
-}
-
-String getSavedNetworkSSID(int index) {
-    if (index < 0 || index >= savedCount) return "";
-    return saved[index].ssid;
-}
-
-bool connectSavedNetwork(int index) {
-    if (index < 0 || index >= savedCount) return false;
-
-    if (prefsReady) {
-        prefs.putInt("last", index);
-    }
-
-    return connect(
-        saved[index].ssid.c_str(),
-        saved[index].password.c_str()
-    );
-}
-
-void clearSavedNetworks() {
-    if (!prefsReady) return;
-
-    savedCount = 0;
-
-    for (int i = 0; i < MAX_SAVED_NETWORKS; i++) {
-        saved[i].ssid = "";
-        saved[i].password = "";
-    }
-
-    writeNetworks();
-    prefs.remove("last");
-}
-
-// ============================================================
-// HOTSPOT
-// ============================================================
-
-bool startHotspot(
-    const char* ssid,
-    const char* password
-) {
-    if (!enabled) return false;
-
-    disableSharing();
-
-    bool result = startAPInternal(ssid, password);
-
-    if (result) {
-        repeaterActive = false;
-
-        if (prefsReady) {
-            prefs.putString("ap_name", ssid);
-            prefs.putString("ap_pass", password);
-        }
-    }
-
-    return result;
-}
-
-void stopHotspot() {
-    disableSharing();
-
-    WiFi.softAPdisconnect(true);
-
-    hotspotActive = false;
-    repeaterActive = false;
-
-    WiFi.mode(WIFI_STA);
-
-    Serial.println("[WiFi] Hotspot stopped.");
-}
-
-bool isHotspotActive() {
-    return hotspotActive;
-}
-
-String getHotspotIP() {
-    return hotspotActive
-        ? WiFi.softAPIP().toString()
-        : "";
-}
-
-int getHotspotClientCount() {
-    return hotspotActive
-        ? WiFi.softAPgetStationNum()
-        : 0;
-}
-
-bool setHotspotConfig(
-    const char* ssid,
-    const char* password
-) {
-    if (
-        ssid == nullptr ||
-        password == nullptr ||
-        strlen(ssid) == 0 ||
-        strlen(password) < 8
-    ) {
-        return false;
-    }
-
-    hotspotName = ssid;
-    hotspotPassword = password;
-
-    if (prefsReady) {
-        prefs.putString("ap_name", ssid);
-        prefs.putString("ap_pass", password);
-    }
-
-    if (hotspotActive) {
-        return startAPInternal(ssid, password);
-    }
-
-    return true;
-}
-
-String getHotspotSSID() {
-    return hotspotName;
-}
-
-// ============================================================
-// REPEATER
-// ============================================================
-
-bool startRepeater(
-    const char* upstreamSSID,
-    const char* upstreamPassword,
-    const char* hotspotSSID,
-    const char* hotspotPassword
-) {
-    if (
-        !enabled ||
-        upstreamSSID == nullptr ||
-        hotspotSSID == nullptr ||
-        hotspotPassword == nullptr ||
-        strlen(upstreamSSID) == 0 ||
-        strlen(hotspotSSID) == 0 ||
-        strlen(hotspotPassword) < 8
-    ) {
-        return false;
-    }
-
-    disableSharing();
-
-    upstreamName = upstreamSSID;
-    upstreamPassword =
-        upstreamPassword != nullptr
-        ? upstreamPassword
-        : "";
-
-    if (!startAPInternal(hotspotSSID, hotspotPassword)) {
-        return false;
-    }
-
-    WiFi.begin(
-        upstreamName.c_str(),
-        upstreamPassword.c_str()
-    );
-
-    connecting = true;
-    connectStarted = millis();
-
-    repeaterActive = true;
-
-    Serial.println("[WiFi] Repeater started.");
-
-    return true;
-}
-
-void stopRepeater() {
-    disableSharing();
-
-    if (hotspotActive) {
-        WiFi.softAPdisconnect(true);
-    }
-
-    hotspotActive = false;
-    repeaterActive = false;
-    connecting = false;
-
-    WiFi.disconnect();
-    WiFi.mode(WIFI_STA);
-
-    Serial.println("[WiFi] Repeater stopped.");
-}
-
-bool isRepeaterEnabled() {
-    return repeaterActive;
-}
-
-bool isRepeaterConnected() {
-    return repeaterActive && WiFi.status() == WL_CONNECTED;
-}
-
-bool isInternetSharingActive() {
-    return sharingActive;
-}
-
-// ============================================================
-// CONNECTED CLIENTS
-// ============================================================
-
-int getClientCount() {
-    if (!hotspotActive) return 0;
-
-    wifi_sta_list_t stationList = {};
-
-    esp_err_t result = esp_wifi_ap_get_sta_list(
-        &stationList
-    );
-
-    if (result != ESP_OK) return 0;
-
-    return stationList.num;
-}
-
-bool getClientInfo(
-    int index,
-    ClientInfo& info
-) {
-    if (!hotspotActive || index < 0) return false;
-
-    wifi_sta_list_t stationList = {};
-
-    if (
-        esp_wifi_ap_get_sta_list(&stationList) != ESP_OK
-    ) {
-        return false;
-    }
-
-    if (index >= stationList.num) return false;
-
-    memcpy(
-        info.mac,
-        stationList.sta[index].mac,
-        6
-    );
-
-    info.rssi = stationList.sta[index].rssi;
-    info.aid = stationList.sta[index].aid;
-
-    return true;
+    Serial.println("[Storage] Initialization complete.");
 }
 
 // ============================================================
@@ -705,48 +263,730 @@ bool getClientInfo(
 // ============================================================
 
 void update() {
-    if (!enabled) return;
+
+    if (!sdReady) return;
 
     unsigned long now = millis();
 
-    if (connecting) {
-        if (WiFi.status() == WL_CONNECTED) {
-            connecting = false;
+    if (now - lastStatusLog >= 30000) {
 
-            Serial.println("[WiFi] Connected.");
-            Serial.println(WiFi.localIP());
+        lastStatusLog = now;
 
-            for (int i = 0; i < savedCount; i++) {
-                if (saved[i].ssid == WiFi.SSID()) {
-                    if (prefsReady) {
-                        prefs.putInt("last", i);
-                    }
-                    break;
-                }
-            }
-        } else if (
-            now - connectStarted >= CONNECT_TIMEOUT
-        ) {
-            connecting = false;
-            Serial.println("[WiFi] Connection timeout.");
-        }
-    }
+        uint64_t total = SD.totalBytes();
+        uint64_t used = SD.usedBytes();
 
-    if (now - lastStatusCheck >= 3000) {
-        lastStatusCheck = now;
-
-        if (repeaterActive && hotspotActive) {
-            if (WiFi.status() == WL_CONNECTED) {
-                if (!sharingActive) {
-                    enableSharing();
-                }
-            } else {
-                if (sharingActive) {
-                    disableSharing();
-                }
-            }
-        }
+        Serial.printf(
+            "[Storage] Total: %llu MB | Used: %llu MB | Free: %llu MB\n",
+            (unsigned long long)(total / 1048576ULL),
+            (unsigned long long)(used / 1048576ULL),
+            (unsigned long long)((total - used) / 1048576ULL)
+        );
     }
 }
 
+bool isReady() {
+    return sdReady;
 }
+
+// ============================================================
+// STORAGE INFORMATION
+// ============================================================
+
+bool getStorageInfo(StorageInfo &info) {
+
+    info.totalBytes = 0;
+    info.usedBytes = 0;
+    info.freeBytes = 0;
+    info.ready = sdReady;
+
+    if (!sdReady) return false;
+
+    info.totalBytes = SD.totalBytes();
+    info.usedBytes = SD.usedBytes();
+
+    if (info.usedBytes > info.totalBytes) {
+        info.usedBytes = info.totalBytes;
+    }
+
+    info.freeBytes =
+        info.totalBytes - info.usedBytes;
+
+    info.ready = true;
+
+    return true;
+}
+
+// ============================================================
+// DIRECTORY OPERATIONS
+// ============================================================
+
+bool createFolder(const char* path) {
+
+    if (!sdReady) return false;
+
+    return createFolderInternal(path);
+}
+
+bool renameFolder(
+    const char* oldPath,
+    const char* newPath
+) {
+
+    if (
+        !sdReady ||
+        !validPath(oldPath) ||
+        !validPath(newPath)
+    ) {
+        return false;
+    }
+
+    if (
+        protectedPath(oldPath) ||
+        protectedPath(newPath)
+    ) {
+        return false;
+    }
+
+    if (!isDirectoryPath(oldPath)) {
+        return false;
+    }
+
+    if (SD.exists(newPath)) {
+        return false;
+    }
+
+    if (!parentExists(newPath)) {
+        return false;
+    }
+
+    return SD.rename(oldPath, newPath);
+}
+
+bool deleteEmptyFolder(const char* path) {
+
+    if (!sdReady || !validPath(path)) {
+        return false;
+    }
+
+    if (protectedPath(path)) {
+        return false;
+    }
+
+    if (!isDirectoryPath(path)) {
+        return false;
+    }
+
+    File directory = SD.open(path);
+
+    if (!directory) return false;
+
+    File entry = directory.openNextFile();
+
+    if (entry) {
+
+        entry.close();
+        directory.close();
+
+        return false;
+    }
+
+    directory.close();
+
+    return SD.rmdir(path);
+}
+
+// ============================================================
+// DIRECTORY ENTRY COUNT
+// ============================================================
+
+int getEntryCount(const char* path) {
+
+    if (!sdReady || !validPath(path)) {
+        return -1;
+    }
+
+    File directory = SD.open(path);
+
+    if (!directory || !directory.isDirectory()) {
+
+        if (directory) directory.close();
+
+        return -1;
+    }
+
+    int count = 0;
+
+    File entry = directory.openNextFile();
+
+    while (entry) {
+
+        count++;
+
+        entry.close();
+
+        entry = directory.openNextFile();
+    }
+
+    directory.close();
+
+    return count;
+}
+
+// ============================================================
+// DIRECTORY ENTRY INFORMATION
+// ============================================================
+
+bool getEntry(
+    const char* path,
+    uint16_t index,
+    FileInfo &info
+) {
+
+    memset(&info, 0, sizeof(info));
+
+    if (!sdReady || !validPath(path)) {
+        return false;
+    }
+
+    File directory = SD.open(path);
+
+    if (!directory || !directory.isDirectory()) {
+
+        if (directory) directory.close();
+
+        return false;
+    }
+
+    uint16_t current = 0;
+
+    File entry = directory.openNextFile();
+
+    while (entry) {
+
+        if (current == index) {
+
+            const char* entryName = entry.name();
+
+            if (entryName != nullptr) {
+
+                const char* shortName =
+                    strrchr(entryName, '/');
+
+                if (shortName != nullptr) {
+                    shortName++;
+                } else {
+                    shortName = entryName;
+                }
+
+                strncpy(
+                    info.name,
+                    shortName,
+                    sizeof(info.name) - 1
+                );
+            }
+
+            snprintf(
+                info.path,
+                sizeof(info.path),
+                "%s/%s",
+                path,
+                info.name
+            );
+
+            info.isDirectory = entry.isDirectory();
+
+            info.size = info.isDirectory
+                ? 0
+                : entry.size();
+
+            entry.close();
+            directory.close();
+
+            return true;
+        }
+
+        current++;
+
+        entry.close();
+
+        entry = directory.openNextFile();
+    }
+
+    directory.close();
+
+    return false;
+}
+// ============================================================
+// FILE INFORMATION
+// ============================================================
+
+bool fileExists(const char* path) {
+
+    if (!sdReady || !validPath(path)) {
+        return false;
+    }
+
+    return SD.exists(path);
+}
+
+uint64_t getFileSize(const char* path) {
+
+    return internalFileSize(path);
+}
+
+// ============================================================
+// READ TEXT FILE
+// ============================================================
+
+bool readTextFile(
+    const char* path,
+    String &content
+) {
+
+    content = "";
+
+    if (!sdReady || !validPath(path)) {
+        return false;
+    }
+
+    File file = SD.open(path, FILE_READ);
+
+    if (!file) return false;
+
+    if (file.isDirectory()) {
+
+        file.close();
+        return false;
+    }
+
+    size_t fileSize = file.size();
+
+    if (fileSize > MAX_TEXT_SIZE) {
+
+        file.close();
+
+        Serial.println(
+            "[Storage] Text file exceeds maximum size."
+        );
+
+        return false;
+    }
+
+    content.reserve(fileSize + 1);
+
+    while (file.available()) {
+        content += (char)file.read();
+    }
+
+    file.close();
+
+    return true;
+}
+
+// ============================================================
+// WRITE TEXT FILE
+// ============================================================
+
+bool writeTextFile(
+    const char* path,
+    const char* content
+) {
+
+    if (
+        !sdReady ||
+        !validPath(path) ||
+        content == nullptr
+    ) {
+        return false;
+    }
+
+    if (!parentExists(path)) {
+        return false;
+    }
+
+    if (isDirectoryPath(path)) {
+        return false;
+    }
+
+    size_t contentSize = strlen(content);
+
+    if (contentSize > MAX_TEXT_SIZE) {
+        return false;
+    }
+
+    char tempPath[MAX_PATH_SIZE];
+    char backupPath[MAX_PATH_SIZE];
+
+    if (
+        snprintf(
+            tempPath,
+            sizeof(tempPath),
+            "%s.tmp",
+            path
+        ) >= sizeof(tempPath)
+    ) {
+        return false;
+    }
+
+    if (
+        snprintf(
+            backupPath,
+            sizeof(backupPath),
+            "%s.bak",
+            path
+        ) >= sizeof(backupPath)
+    ) {
+        return false;
+    }
+
+    if (SD.exists(tempPath)) {
+        SD.remove(tempPath);
+    }
+
+    if (SD.exists(backupPath)) {
+        SD.remove(backupPath);
+    }
+
+    File file = SD.open(tempPath, FILE_WRITE);
+
+    if (!file) return false;
+
+    size_t written = file.write(
+        (const uint8_t*)content,
+        contentSize
+    );
+
+    file.flush();
+    file.close();
+
+    if (written != contentSize) {
+
+        SD.remove(tempPath);
+
+        return false;
+    }
+
+    if (internalFileSize(tempPath) != contentSize) {
+
+        SD.remove(tempPath);
+
+        return false;
+    }
+
+    bool hadOriginal = SD.exists(path);
+
+    if (hadOriginal) {
+
+        if (!SD.rename(path, backupPath)) {
+
+            SD.remove(tempPath);
+
+            return false;
+        }
+    }
+
+    if (!SD.rename(tempPath, path)) {
+
+        if (hadOriginal) {
+            SD.rename(backupPath, path);
+        }
+
+        SD.remove(tempPath);
+
+        return false;
+    }
+
+    if (hadOriginal) {
+        SD.remove(backupPath);
+    }
+
+    Serial.println("[Storage] Text file saved.");
+
+    return true;
+}
+
+// ============================================================
+// COPY FILE
+// ============================================================
+
+bool copyFile(
+    const char* source,
+    const char* destination
+) {
+
+    if (
+        !sdReady ||
+        !validPath(source) ||
+        !validPath(destination)
+    ) {
+        return false;
+    }
+
+    if (strcmp(source, destination) == 0) {
+        return false;
+    }
+
+    if (!SD.exists(source)) {
+        return false;
+    }
+
+    if (isDirectoryPath(source)) {
+        return false;
+    }
+
+    if (SD.exists(destination)) {
+        return false;
+    }
+
+    if (!parentExists(destination)) {
+        return false;
+    }
+
+    char tempPath[MAX_PATH_SIZE];
+
+    if (
+        snprintf(
+            tempPath,
+            sizeof(tempPath),
+            "%s.tmp",
+            destination
+        ) >= sizeof(tempPath)
+    ) {
+        return false;
+    }
+
+    if (SD.exists(tempPath)) {
+        SD.remove(tempPath);
+    }
+
+    File input = SD.open(source, FILE_READ);
+
+    if (!input) return false;
+
+    File output = SD.open(tempPath, FILE_WRITE);
+
+    if (!output) {
+
+        input.close();
+
+        return false;
+    }
+
+    uint8_t buffer[512];
+
+    bool success = true;
+
+    while (input.available()) {
+
+        size_t bytesRead = input.read(
+            buffer,
+            sizeof(buffer)
+        );
+
+        if (bytesRead == 0) break;
+
+        size_t bytesWritten = output.write(
+            buffer,
+            bytesRead
+        );
+
+        if (bytesWritten != bytesRead) {
+
+            success = false;
+            break;
+        }
+    }
+
+    output.flush();
+
+    uint64_t originalSize = input.size();
+
+    input.close();
+    output.close();
+
+    if (!success) {
+
+        SD.remove(tempPath);
+
+        return false;
+    }
+
+    if (internalFileSize(tempPath) != originalSize) {
+
+        SD.remove(tempPath);
+
+        return false;
+    }
+
+    if (!SD.rename(tempPath, destination)) {
+
+        SD.remove(tempPath);
+
+        return false;
+    }
+
+    Serial.println("[Storage] File copied.");
+
+    return true;
+}
+
+// ============================================================
+// MOVE FILE
+// ============================================================
+
+bool moveFile(
+    const char* source,
+    const char* destination
+) {
+
+    if (
+        !sdReady ||
+        !validPath(source) ||
+        !validPath(destination)
+    ) {
+        return false;
+    }
+
+    if (strcmp(source, destination) == 0) {
+        return false;
+    }
+
+    if (!SD.exists(source)) {
+        return false;
+    }
+
+    if (isDirectoryPath(source)) {
+        return false;
+    }
+
+    if (SD.exists(destination)) {
+        return false;
+    }
+
+    if (!parentExists(destination)) {
+        return false;
+    }
+
+    bool result = SD.rename(
+        source,
+        destination
+    );
+
+    if (result) {
+        Serial.println("[Storage] File moved.");
+    }
+
+    return result;
+}
+
+// ============================================================
+// RENAME FILE
+// ============================================================
+
+bool renameFile(
+    const char* oldPath,
+    const char* newPath
+) {
+
+    if (
+        !sdReady ||
+        !validPath(oldPath) ||
+        !validPath(newPath)
+    ) {
+        return false;
+    }
+
+    if (strcmp(oldPath, newPath) == 0) {
+        return false;
+    }
+
+    if (protectedPath(oldPath)) {
+        return false;
+    }
+
+    if (!SD.exists(oldPath)) {
+        return false;
+    }
+
+    if (isDirectoryPath(oldPath)) {
+        return false;
+    }
+
+    if (SD.exists(newPath)) {
+        return false;
+    }
+
+    if (!parentExists(newPath)) {
+        return false;
+    }
+
+    bool result = SD.rename(
+        oldPath,
+        newPath
+    );
+
+    if (result) {
+        Serial.println("[Storage] File renamed.");
+    }
+
+    return result;
+}
+
+// ============================================================
+// DELETE FILE
+// ============================================================
+
+bool deleteFile(const char* path) {
+
+    if (!sdReady || !validPath(path)) {
+        return false;
+    }
+
+    if (protectedPath(path)) {
+        return false;
+    }
+
+    if (!SD.exists(path)) {
+        return false;
+    }
+
+    if (isDirectoryPath(path)) {
+        return false;
+    }
+
+    bool result = SD.remove(path);
+
+    if (result) {
+        Serial.println("[Storage] File deleted.");
+    }
+
+    return result;
+}
+
+// ============================================================
+// OPEN FILE FOR BINARY PREVIEW
+// ============================================================
+
+File openReadFile(const char* path) {
+
+    if (!sdReady || !validPath(path)) {
+        return File();
+    }
+
+    File file = SD.open(path, FILE_READ);
+
+    if (!file) {
+        return File();
+    }
+
+    if (file.isDirectory()) {
+
+        file.close();
+
+        return File();
+    }
+
+    return file;
+}
+
+} // namespace PicoStorage
