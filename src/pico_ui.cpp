@@ -840,6 +840,95 @@ static void wifiNetworkSelectEvent(lv_event_t* e) {
     }
 }
 
+static lv_obj_t* advancedWiFiStatusLabel = nullptr;
+static lv_obj_t* connectedDevicesLabel = nullptr;
+
+static void hotspotToggleEvent(lv_event_t* e) {
+    if (WiFiManagerPico::isHotspotActive()) {
+        WiFiManagerPico::stopHotspot();
+    } else {
+        WiFiManagerPico::startHotspot(
+            "PICO-Hotspot",
+            "PICO12345"
+        );
+    }
+
+    if (advancedWiFiStatusLabel) {
+        lv_label_set_text(
+            advancedWiFiStatusLabel,
+            WiFiManagerPico::isHotspotActive()
+                ? "Hotspot: ON"
+                : "Hotspot: OFF"
+        );
+    }
+}
+
+static void repeaterStartEvent(lv_event_t* e) {
+    lv_obj_t* passwordBox =
+        (lv_obj_t*)lv_event_get_user_data(e);
+
+    if (!passwordBox || selectedWifiSSID.length() == 0) {
+        return;
+    }
+
+    const char* password =
+        lv_textarea_get_text(passwordBox);
+
+    WiFiManagerPico::startRepeater(
+        selectedWifiSSID.c_str(),
+        password,
+        "PICO-Extender",
+        "PICO12345"
+    );
+
+    if (advancedWiFiStatusLabel) {
+        lv_label_set_text(
+            advancedWiFiStatusLabel,
+            "Repeater starting..."
+        );
+    }
+}
+
+static void refreshClientsEvent(lv_event_t* e) {
+    if (!connectedDevicesLabel) return;
+
+    String output = "Connected Devices:\n";
+    int count = WiFiManagerPico::getClientCount();
+
+    if (count == 0) {
+        output += "No connected devices";
+    }
+
+    for (int i = 0; i < count; i++) {
+        WiFiManagerPico::ClientInfo info;
+
+        if (WiFiManagerPico::getClientInfo(i, info)) {
+            char mac[20];
+
+            snprintf(
+                mac,
+                sizeof(mac),
+                "%02X:%02X:%02X:%02X:%02X:%02X",
+                info.mac[0], info.mac[1],
+                info.mac[2], info.mac[3],
+                info.mac[4], info.mac[5]
+            );
+
+            output += String(i + 1);
+            output += ". ";
+            output += mac;
+            output += " | RSSI: ";
+            output += String(info.rssi);
+            output += " dBm\n";
+        }
+    }
+
+    lv_label_set_text(
+        connectedDevicesLabel,
+        output.c_str()
+    );
+}
+
 static void showWiFi() {
     lv_obj_t* scroll = makeScrollPage();
 
