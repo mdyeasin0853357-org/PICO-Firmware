@@ -1,4294 +1,5172 @@
 // ============================================================
-// PICO FIRMWARE — src/pico_ui.cpp
-// PART 1/7
-// Includes, Configuration, State, Helpers and Declarations
+// YEASIN AI POCKET - PICO
+// PICO = Personal Intelligence & Creative Operator
+//
+// FILE: src/pico_ui.cpp
+// PART 1 / 10
+// FOUNDATION, SYSTEM STRUCTURE AND DECLARATIONS
+//
+// Startup Policy:
+// 1. Device starts in PUBLIC MODE.
+// 2. OWNER MODE requires password authentication.
+// 3. Default temporary password: 1234.
+// 4. Restart always returns to PUBLIC MODE.
 // ============================================================
 
-#include "pico_ui.h"
-#include "pico_theme.h"
-#include "board_config.h"
-#include "JC3248W535_Touch.h"
-#include "wifi_manager.h"
-#include "wifi_signal_tools.h"
-#include "storage_manager.h"
-#include "pico_file_manager.h"
+
+// ============================================================
+// 1. LIBRARIES
+// ============================================================
 
 #include <Arduino.h>
-#include <Arduino_GFX_Library.h>
 #include <lvgl.h>
-#include <WiFi.h>
-#include <Wire.h>
-#include <esp_heap_caps.h>
+
 #include <stdint.h>
-#include <stdio.h>
+#include <stddef.h>
 #include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <WiFi.h>
+#include <time.h>
+
+#include "board_config.h"
+#include "JC3248W535_Touch.h"
+
+#include "wifi_manager.h"
+#include "storage_manager.h"
+#include "pico_file_manager.h"
+#include "pico_theme.h"
+#include "wifi_signal_tools.h"
 
-// ------------------------------------------------------------
-// Namespace and display configuration
-// ------------------------------------------------------------
-
-namespace PicoUI {
-
-static constexpr uint16_t SCREEN_W = PicoBoard::SCREEN_WIDTH;
-static constexpr uint16_t SCREEN_H = PicoBoard::SCREEN_HEIGHT;
-static constexpr uint16_t BUFFER_LINES = 30;
-
-static constexpr uint32_t UI_UPDATE_INTERVAL = 1000;
-static constexpr uint32_t WIFI_UPDATE_INTERVAL = 2000;
-static constexpr uint32_t CLIENT_UPDATE_INTERVAL = 3000;
-
-static constexpr uint8_t MAX_WIFI_NETWORKS = 20;
-static constexpr uint8_t MAX_SAVED_NETWORKS = 20;
-static constexpr uint8_t MAX_CLIENTS = 16;
-
-static constexpr uint8_t DEFAULT_BRIGHTNESS = 85;
-static constexpr uint8_t DEFAULT_VOLUME = 70;
-
-// ------------------------------------------------------------
-// Theme colors
-// ------------------------------------------------------------
-
-static const lv_color_t C_BG      = lv_color_hex(0xF4F7FC);
-static const lv_color_t C_CARD    = lv_color_hex(0xFFFFFF);
-static const lv_color_t C_TEXT    = lv_color_hex(0x202A44);
-static const lv_color_t C_MUTED   = lv_color_hex(0x77839A);
-static const lv_color_t C_BLUE    = lv_color_hex(0x4A8DFF);
-static const lv_color_t C_PURPLE  = lv_color_hex(0x9167F8);
-static const lv_color_t C_CYAN    = lv_color_hex(0x35C6D9);
-static const lv_color_t C_GREEN   = lv_color_hex(0x35B987);
-static const lv_color_t C_ORANGE  = lv_color_hex(0xFFAA55);
-static const lv_color_t C_RED     = lv_color_hex(0xE45B68);
-static const lv_color_t C_BORDER  = lv_color_hex(0xE4EAF4);
-static const lv_color_t C_WHITE   = lv_color_hex(0xFFFFFF);
-
-// ------------------------------------------------------------
-// Display and LVGL objects
-// ------------------------------------------------------------
-
-static Arduino_ESP32QSPI *displayBus = nullptr;
-static Arduino_AXS15231B *displayDriver = nullptr;
-static Arduino_Canvas *canvas = nullptr;
-
-static lv_display_t *lvDisplay = nullptr;
-static lv_indev_t *lvTouchInput = nullptr;
-
-static uint16_t *drawBuffer1 = nullptr;
-static uint16_t *drawBuffer2 = nullptr;
-
-static JC3248W535_Touch touchController;
-
-static bool displayReady = false;
-static bool lvglReady = false;
-static bool touchReady = false;
-static bool backlightPwmReady = false;
-
-// ------------------------------------------------------------
-// UI state
-// ------------------------------------------------------------
-
-static Mode currentMode = Mode::OWNER;
-static Page currentPage = Page::HOME;
-static Page previousPage = Page::HOME;
-
-static lv_obj_t *screenRoot = nullptr;
-static lv_obj_t *pageContainer = nullptr;
-static lv_obj_t *headerContainer = nullptr;
-static lv_obj_t *contentContainer = nullptr;
-static lv_obj_t *footerContainer = nullptr;
-
-static lv_obj_t *pageTitleLabel = nullptr;
-static lv_obj_t *clockLabel = nullptr;
-static lv_obj_t *dateLabel = nullptr;
-static lv_obj_t *greetingLabel = nullptr;
-static lv_obj_t *picoCoreLabel = nullptr;
-
-static lv_obj_t *networkStatusLabel = nullptr;
-static lv_obj_t *signalQualityLabel = nullptr;
-static lv_obj_t *wifiPasswordInput = nullptr;
-static lv_obj_t *repeaterPasswordInput = nullptr;
-static lv_obj_t *advancedWiFiStatusLabel = nullptr;
-static lv_obj_t *connectedDevicesLabel = nullptr;
-
-static lv_obj_t *brightnessSlider = nullptr;
-static lv_obj_t *brightnessValueLabel = nullptr;
-static lv_obj_t *volumeSlider = nullptr;
-static lv_obj_t *volumeValueLabel = nullptr;
-static lv_obj_t *soundStatusLabel = nullptr;
-
-static lv_obj_t *storageStatusLabel = nullptr;
-static lv_obj_t *appsStatusLabel = nullptr;
-
-static lv_obj_t *wifiNetworkList = nullptr;
-static lv_obj_t *savedNetworkList = nullptr;
-static lv_obj_t *clientListContainer = nullptr;
-
-static lv_obj_t *selectedNetworkLabel = nullptr;
-static lv_obj_t *selectedNetworkSecurityLabel = nullptr;
-
-static lv_obj_t *homeOwnerContainer = nullptr;
-static lv_obj_t *homePublicContainer = nullptr;
-
-// ------------------------------------------------------------
-// General state
-// ------------------------------------------------------------
-
-static bool wifiEnabled = true;
-static bool passwordVisible = false;
-static bool repeaterRunning = false;
-static bool hotspotRunning = false;
-static bool muted = false;
-
-static uint8_t brightnessValue = DEFAULT_BRIGHTNESS;
-static uint8_t volumeValue = DEFAULT_VOLUME;
-
-static int selectedNetworkIndex = -1;
-static int selectedSavedNetworkIndex = -1;
-
-static String selectedSSID;
-static String pendingWiFiPassword;
-
-static String hotspotSSID = "PICO-HOTSPOT";
-static String hotspotPassword;
-
-static String repeaterSSID;
-static String repeaterPassword;
-
-static uint32_t lastUIUpdate = 0;
-static uint32_t lastWiFiUpdate = 0;
-static uint32_t lastClientUpdate = 0;
-
-static bool pendingWiFiSave = false;
-static bool pendingWiFiConnection = false;
-
-static char displayBuffer[128];
-
-// ------------------------------------------------------------
-// Forward declarations
-// ------------------------------------------------------------
-
-// Display
-static bool initializeDisplay();
-static bool initializeLVGL();
-static bool initializeTouch();
-static void initializeBacklight();
-static void applyBrightness(uint8_t value);
-
-// Main UI
-static void renderPage();
-static void showHome();
-static void showSettings();
-static void showNetwork();
-static void showDisplaySettings();
-static void showSoundSettings();
-static void showStoragePage();
-static void showAppsPage();
-static void showSecurityPage();
-static void showPrivacyPage();
-static void showPowerPage();
-static void showSystemPage();
-static void showAboutPage();
-
-// Wi-Fi
-static void showWiFi();
-static void updateWiFiStatus();
-static void updateNetworkList();
-static void updateSavedNetworkList();
-static void showConnectedDevices();
-static void updateConnectedDevices();
-static void showWiFiAdvanced();
-static void startRepeater();
-static void stopRepeater();
-static void startHotspot();
-static void stopHotspot();
-
-// Navigation
-static void navigateTo(Page page);
-static void returnHome();
-static void returnBack();
-
-// Generic UI
-static lv_obj_t *makeScrollPage(const char *title);
-static lv_obj_t *makeButton(
-    lv_obj_t *parent,
-    const char *text,
-    lv_color_t color,
-    lv_event_cb_t callback
-);
-static lv_obj_t *makeLabel(
-    lv_obj_t *parent,
-    const char *text,
-    uint32_t fontSize,
-    lv_color_t color
-);
-static lv_obj_t *makeCard(lv_obj_t *parent);
-static lv_obj_t *makeSwitch(
-    lv_obj_t *parent,
-    const char *title,
-    bool initialState,
-    lv_event_cb_t callback
-);
-static void addInfoCard(
-    lv_obj_t *parent,
-    const char *title,
-    const char *description
-);
-static void addAppHeader(lv_obj_t *parent, const char *title);
-static void addHomeButton(lv_obj_t *parent);
-
-// App pages
-static void showAIPage();
-static void showBrowserPage();
-static void showGalleryPage();
-static void showVideoPage();
-static void showMusicPage();
-static void showGamesPage();
-static void showModelsPage();
-static void showStudyPage();
-static void showNotesPage();
-static void showCalculatorPage();
-static void showCalendarPage();
-static void showClockPage();
-static void showWeatherPage();
-static void showPhoneLinkPage();
-
-// Callbacks
-static void homeButtonEvent(lv_event_t *event);
-static void backButtonEvent(lv_event_t *event);
-static void settingsButtonEvent(lv_event_t *event);
-static void networkButtonEvent(lv_event_t *event);
-static void powerButtonEvent(lv_event_t *event);
-
-static void wifiToggleEvent(lv_event_t *event);
-static void wifiScanEvent(lv_event_t *event);
-static void wifiDisconnectEvent(lv_event_t *event);
-static void wifiNetworkSelectEvent(lv_event_t *event);
-static void wifiPasswordToggleEvent(lv_event_t *event);
-static void wifiConnectEvent(lv_event_t *event);
-static void savedNetworkConnectEvent(lv_event_t *event);
-static void savedNetworkDeleteEvent(lv_event_t *event);
-
-static void hotspotToggleEvent(lv_event_t *event);
-static void repeaterStartEvent(lv_event_t *event);
-static void repeaterStopEvent(lv_event_t *event);
-
-static void brightnessChangedEvent(lv_event_t *event);
-static void volumeChangedEvent(lv_event_t *event);
-static void muteToggleEvent(lv_event_t *event);
-
-static void ownerModeEvent(lv_event_t *event);
-static void publicModeEvent(lv_event_t *event);
-
-// ------------------------------------------------------------
-// Generic label helper
-// ------------------------------------------------------------
-
-static lv_obj_t *makeLabel(
-    lv_obj_t *parent,
-    const char *text,
-    uint32_t fontSize,
-    lv_color_t color
-) {
-    if (parent == nullptr) return nullptr;
-
-    lv_obj_t *label = lv_label_create(parent);
-
-    if (label == nullptr) return nullptr;
-
-    lv_label_set_text(label, text ? text : "");
-
-    lv_obj_set_style_text_color(label, color, 0);
-    lv_obj_set_style_text_font(label, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_opa(label, LV_OPA_COVER, 0);
-
-    lv_obj_set_width(label, LV_PCT(100));
-    lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
-
-    if (fontSize >= 20) {
-        lv_obj_set_style_text_font(label, &lv_font_montserrat_20, 0);
-    }
-
-    return label;
-}
-
-// ------------------------------------------------------------
-// Card helper
-// ------------------------------------------------------------
-
-static lv_obj_t *makeCard(lv_obj_t *parent) {
-    if (parent == nullptr) return nullptr;
-
-    lv_obj_t *card = lv_obj_create(parent);
-
-    if (card == nullptr) return nullptr;
-
-    lv_obj_set_width(card, LV_PCT(100));
-    lv_obj_set_height(card, LV_SIZE_CONTENT);
-
-    lv_obj_set_style_bg_color(card, C_CARD, 0);
-    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-
-    lv_obj_set_style_border_color(card, C_BORDER, 0);
-    lv_obj_set_style_border_width(card, 1, 0);
-
-    lv_obj_set_style_radius(card, 14, 0);
-
-    lv_obj_set_style_pad_all(card, 12, 0);
-    lv_obj_set_style_pad_row(card, 8, 0);
-
-    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(
-        card,
-        LV_FLEX_ALIGN_START,
-        LV_FLEX_ALIGN_START,
-        LV_FLEX_ALIGN_START
-    );
-
-    return card;
-}
-
-// ------------------------------------------------------------
-// Button helper
-// ------------------------------------------------------------
-
-static lv_obj_t *makeButton(
-    lv_obj_t *parent,
-    const char *text,
-    lv_color_t color,
-    lv_event_cb_t callback
-) {
-    if (parent == nullptr) return nullptr;
-
-    lv_obj_t *button = lv_button_create(parent);
-
-    if (button == nullptr) return nullptr;
-
-    lv_obj_set_width(button, LV_PCT(100));
-    lv_obj_set_height(button, 42);
-
-    lv_obj_set_style_bg_color(button, color, LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_STATE_DEFAULT);
-
-    lv_obj_set_style_radius(button, 12, 0);
-    lv_obj_set_style_border_width(button, 0, 0);
-
-    lv_obj_set_style_shadow_width(button, 0, 0);
-
-    lv_obj_t *label = lv_label_create(button);
-
-    if (label != nullptr) {
-        lv_label_set_text(label, text ? text : "");
-        lv_obj_set_style_text_color(label, C_WHITE, 0);
-        lv_obj_center(label);
-    }
-
-    if (callback != nullptr) {
-        lv_obj_add_event_cb(
-            button,
-            callback,
-            LV_EVENT_CLICKED,
-            nullptr
-        );
-    }
-
-    return button;
-}
-
-// ------------------------------------------------------------
-// Scrollable page helper
-// ------------------------------------------------------------
-
-static lv_obj_t *makeScrollPage(const char *title) {
-    lv_obj_t *parent = lv_screen_active();
-
-    if (parent == nullptr) return nullptr;
-
-    lv_obj_t *container = lv_obj_create(parent);
-
-    if (container == nullptr) return nullptr;
-
-    lv_obj_set_size(
-        container,
-        SCREEN_W,
-        SCREEN_H - 78
-    );
-
-    lv_obj_align(
-        container,
-        LV_ALIGN_TOP_MID,
-        0,
-        48
-    );
-
-    lv_obj_set_style_bg_opa(container, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(container, 0, 0);
-    lv_obj_set_style_pad_all(container, 10, 0);
-
-    lv_obj_set_scroll_dir(container, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(container, LV_SCROLLBAR_MODE_AUTO);
-
-    lv_obj_set_flex_flow(container, LV_FLEX_FLOW_COLUMN);
-
-    lv_obj_set_style_pad_row(container, 10, 0);
-
-    addAppHeader(container, title ? title : "PICO");
-
-    return container;
-}
-
-// ------------------------------------------------------------
-// Information card helper
-// ------------------------------------------------------------
-
-static void addInfoCard(
-    lv_obj_t *parent,
-    const char *title,
-    const char *description
-) {
-    if (parent == nullptr) return;
-
-    lv_obj_t *card = makeCard(parent);
-
-    if (card == nullptr) return;
-
-    makeLabel(card, title, 20, C_TEXT);
-    makeLabel(card, description, 14, C_MUTED);
-}
-
-// ------------------------------------------------------------
-// App header helper
-// ------------------------------------------------------------
-
-static void addAppHeader(lv_obj_t *parent, const char *title) {
-    if (parent == nullptr) return;
-
-    lv_obj_t *header = lv_obj_create(parent);
-
-    if (header == nullptr) return;
-
-    lv_obj_set_width(header, LV_PCT(100));
-    lv_obj_set_height(header, 42);
-
-    lv_obj_set_style_bg_opa(header, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(header, 0, 0);
-    lv_obj_set_style_pad_all(header, 2, 0);
-
-    lv_obj_set_flex_flow(header, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(
-        header,
-        LV_FLEX_ALIGN_SPACE_BETWEEN,
-        LV_FLEX_ALIGN_CENTER,
-        LV_FLEX_ALIGN_CENTER
-    );
-
-    lv_obj_t *label = lv_label_create(header);
-
-    if (label != nullptr) {
-        lv_label_set_text(label, title ? title : "PICO");
-        lv_obj_set_style_text_color(label, C_TEXT, 0);
-        lv_obj_set_style_text_font(
-            label,
-            &lv_font_montserrat_20,
-            0
-        );
-    }
-
-    lv_obj_t *back = lv_button_create(header);
-
-    if (back != nullptr) {
-        lv_obj_set_size(back, 38, 34);
-        lv_obj_set_style_bg_color(back, C_BLUE, 0);
-        lv_obj_set_style_radius(back, 10, 0);
-
-        lv_obj_t *backLabel = lv_label_create(back);
-
-        if (backLabel != nullptr) {
-            lv_label_set_text(backLabel, LV_SYMBOL_LEFT);
-            lv_obj_center(backLabel);
-        }
-
-        lv_obj_add_event_cb(
-            back,
-            backButtonEvent,
-            LV_EVENT_CLICKED,
-            nullptr
-        );
-    }
-}
-
-// ------------------------------------------------------------
-// Home button helper
-// ------------------------------------------------------------
-
-static void addHomeButton(lv_obj_t *parent) {
-    if (parent == nullptr) return;
-
-    makeButton(
-        parent,
-        "Home",
-        C_BLUE,
-        homeButtonEvent
-    );
-}
-
-// ------------------------------------------------------------
-// Switch helper
-// ------------------------------------------------------------
-
-static lv_obj_t *makeSwitch(
-    lv_obj_t *parent,
-    const char *title,
-    bool initialState,
-    lv_event_cb_t callback
-) {
-    if (parent == nullptr) return nullptr;
-
-    lv_obj_t *row = lv_obj_create(parent);
-
-    if (row == nullptr) return nullptr;
-
-    lv_obj_set_width(row, LV_PCT(100));
-    lv_obj_set_height(row, 48);
-
-    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(row, 0, 0);
-    lv_obj_set_style_pad_all(row, 4, 0);
-
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(
-        row,
-        LV_FLEX_ALIGN_SPACE_BETWEEN,
-        LV_FLEX_ALIGN_CENTER,
-        LV_FLEX_ALIGN_CENTER
-    );
-
-    makeLabel(row, title, 14, C_TEXT);
-
-    lv_obj_t *toggle = lv_switch_create(row);
-
-    if (toggle != nullptr) {
-        if (initialState) {
-            lv_obj_add_state(toggle, LV_STATE_CHECKED);
-        }
-
-        if (callback != nullptr) {
-            lv_obj_add_event_cb(
-                toggle,
-                callback,
-                LV_EVENT_VALUE_CHANGED,
-                nullptr
-            );
-        }
-    }
-
-    return toggle;
-}
 
 // ============================================================
-// END OF PART 1/7
-// Continue directly with PART 2/7 in the same file.
+// 2. SYSTEM CONSTANTS
 // ============================================================
+
+namespace {
+
+constexpr uint16_t PICO_SCREEN_WIDTH  = 320;
+constexpr uint16_t PICO_SCREEN_HEIGHT = 480;
+
+constexpr uint8_t PICO_MAX_NOTIFICATIONS = 8;
+
+constexpr uint8_t PICO_MAX_NAV_HISTORY = 20;
+
+constexpr uint32_t PICO_CLOCK_UPDATE_MS = 1000;
+
+constexpr uint32_t PICO_UI_UPDATE_MS = 30;
+
+constexpr uint32_t PICO_NOTIFICATION_DURATION_MS = 3000;
+
+constexpr uint8_t PICO_DEFAULT_BRIGHTNESS = 80;
+
+constexpr uint8_t PICO_DEFAULT_VOLUME = 70;
+
+constexpr size_t PICO_PASSWORD_MAX_LENGTH = 31;
+
+constexpr size_t PICO_PASSWORD_MIN_LENGTH = 4;
+
+
 // ============================================================
-// PICO FIRMWARE — src/pico_ui.cpp
-// PART 2/7
-// Owner Mode, Public Mode and Home Screen
+// 3. UI MODE
 // ============================================================
+
+enum class UIMode : uint8_t {
+
+    OWNER = 0,
+
+    PUBLIC = 1
+};
+
+
+// ============================================================
+// 4. UI PAGES
+// ============================================================
+
+enum class UIPage : uint8_t {
+
+    HOME,
+
+    AI_ASSISTANT,
+
+    VOICE_CONTROL,
+
+    WIFI,
+
+    WIFI_SCAN,
+
+    WIFI_CONNECT,
+
+    WIFI_HOTSPOT,
+
+    WIFI_REPEATER,
+
+    WIFI_CLIENTS,
+
+    FILE_MANAGER,
+
+    STORAGE_INFO,
+
+    SETTINGS,
+
+    DISPLAY_SETTINGS,
+
+    SOUND_SETTINGS,
+
+    SYSTEM_SETTINGS,
+
+    CODE_STUDIO,
+
+    CODE_EDITOR,
+
+    CODE_PROJECTS,
+
+    CODE_PASSWORD,
+
+    FIRMWARE_MANAGER,
+
+    FIRMWARE_HISTORY,
+
+    FIRMWARE_BACKUP,
+
+    FIRMWARE_RESTORE,
+
+    BROWSER,
+
+    GOOGLE,
+
+    YOUTUBE,
+
+    MODELS_3D,
+
+    GAMES,
+
+    STUDY,
+
+    MEDIA_PLAYER,
+
+    GALLERY,
+
+    VIDEO_PLAYER,
+
+    MUSIC_PLAYER,
+
+    NOTES,
+
+    CALCULATOR,
+
+    CLOCK,
+
+    WEATHER,
+
+    PHONE_LINK,
+
+    ABOUT,
+
+    SYSTEM_STATUS,
+
+    CONFIRMATION,
+
+    NOTIFICATIONS
+};
+
+
+// ============================================================
+// 5. UI EVENTS
+// ============================================================
+
+enum class UIEvent : uint8_t {
+
+    NONE,
+
+    NAVIGATE_HOME,
+
+    NAVIGATE_BACK,
+
+    OPEN_APP,
+
+    OPEN_SETTINGS,
+
+    OPEN_WIFI,
+
+    CONNECT_WIFI,
+
+    DISCONNECT_WIFI,
+
+    ENABLE_HOTSPOT,
+
+    DISABLE_HOTSPOT,
+
+    ENABLE_REPEATER,
+
+    DISABLE_REPEATER,
+
+    OPEN_FILE,
+
+    CREATE_FILE,
+
+    DELETE_FILE,
+
+    RENAME_FILE,
+
+    COPY_FILE,
+
+    MOVE_FILE,
+
+    CHANGE_BRIGHTNESS,
+
+    CHANGE_VOLUME,
+
+    CHANGE_MODE,
+
+    OWNER_AUTHENTICATION,
+
+    PASSWORD_CHANGE,
+
+    POWER_REQUEST,
+
+    CONFIRM_ACTION,
+
+    CANCEL_ACTION
+};
+
+
+// ============================================================
+// 6. PERMISSION LEVEL
+// ============================================================
+
+enum class PermissionLevel : uint8_t {
+
+    PUBLIC = 0,
+
+    OWNER = 1,
+
+    CONFIRMATION_REQUIRED = 2
+};
+
+
+// ============================================================
+// 7. SYSTEM STATUS
+// ============================================================
+
+enum class SystemStatus : uint8_t {
+
+    INITIALIZING,
+
+    READY,
+
+    WARNING,
+
+    ERROR,
+
+    STORAGE_ERROR,
+
+    WIFI_ERROR,
+
+    DISPLAY_ERROR
+};
+
+
+// ============================================================
+// 8. SYSTEM STATE
+// ============================================================
+
+struct PicoSystemState {
+
+    // Current mode
+
+    UIMode mode = UIMode::PUBLIC;
+
+
+    // Current navigation
+
+    UIPage currentPage = UIPage::HOME;
+
+    UIPage previousPage = UIPage::HOME;
+
+
+    // System status
+
+    SystemStatus status = SystemStatus::INITIALIZING;
+
+
+    // Hardware readiness
+
+    bool displayReady = false;
+
+    bool touchReady = false;
+
+    bool storageReady = false;
+
+    bool wifiReady = false;
+
+    bool audioReady = false;
+
+
+    // Audio hardware
+
+    bool micAvailable = false;
+
+    bool speakerAvailable = false;
+
+
+    // AI services
+
+    bool aiAvailable = false;
+
+    bool cloudAvailable = false;
+
+    bool voiceAvailable = false;
+
+    bool wakeWordAvailable = false;
+
+
+    // Network features
+
+    bool hotspotEnabled = false;
+
+    bool repeaterEnabled = false;
+
+
+    // Authentication
+
+    // IMPORTANT:
+    // Startup is PUBLIC MODE.
+    // Owner authentication is initially false.
+
+    bool ownerAuthenticated = false;
+
+
+    // Security and interface
+
+    bool screenLocked = false;
+
+    bool notificationAvailable = false;
+
+
+    // Display and sound
+
+    bool brightnessControlAvailable = false;
+
+    bool soundControlAvailable = false;
+
+    uint8_t brightness = PICO_DEFAULT_BRIGHTNESS;
+
+    uint8_t volume = PICO_DEFAULT_VOLUME;
+
+
+    // Time and date
+
+    char timeText[16] = "00:00";
+
+    char dateText[32] = "Loading...";
+
+
+    // Status message
+
+    char statusText[64] = "Starting PICO...";
+};
+
+
+// ============================================================
+// 9. UI OBJECT REFERENCES
+// ============================================================
+
+struct PicoUIObjects {
+
+    // Main objects
+
+    lv_obj_t *root = nullptr;
+
+    lv_obj_t *background = nullptr;
+
+
+    // Header
+
+    lv_obj_t *header = nullptr;
+
+    lv_obj_t *coreButton = nullptr;
+
+    lv_obj_t *coreLabel = nullptr;
+
+    lv_obj_t *clockLabel = nullptr;
+
+    lv_obj_t *dateLabel = nullptr;
+
+    lv_obj_t *greetingLabel = nullptr;
+
+
+    // Main content
+
+    lv_obj_t *content = nullptr;
+
+
+    // Footer
+
+    lv_obj_t *footer = nullptr;
+
+    lv_obj_t *settingsButton = nullptr;
+
+    lv_obj_t *wifiButton = nullptr;
+
+    lv_obj_t *powerButton = nullptr;
+
+
+    // Notifications
+
+    lv_obj_t *notificationContainer = nullptr;
+
+
+    // Dialog and keyboard
+
+    lv_obj_t *dialog = nullptr;
+
+    lv_obj_t *keyboard = nullptr;
+
+    lv_obj_t *textarea = nullptr;
+
+
+    // Status
+
+    lv_obj_t *statusLabel = nullptr;
+};
+
+
+// ============================================================
+// 10. NAVIGATION STATE
+// ============================================================
+
+struct NavigationState {
+
+    UIPage history[PICO_MAX_NAV_HISTORY];
+
+    uint8_t count = 0;
+
+    int8_t currentIndex = -1;
+};
+
+
+// ============================================================
+// 11. NOTIFICATION STRUCTURE
+// ============================================================
+
+struct NotificationItem {
+
+    char title[40];
+
+    char message[120];
+
+    uint8_t type;
+
+    uint32_t createdAt;
+
+    bool active;
+};
+
+
+// ============================================================
+// 12. STYLE REFERENCES
+// ============================================================
+
+struct PicoStyles {
+
+    lv_style_t glass;
+
+    lv_style_t glassBorder;
+
+    lv_style_t primaryButton;
+
+    lv_style_t secondaryButton;
+
+    lv_style_t heading;
+
+    lv_style_t body;
+
+    lv_style_t secondaryText;
+
+    lv_style_t footerButton;
+
+    lv_style_t coreStyle;
+};
+
+
+// ============================================================
+// 13. GLOBAL SYSTEM OBJECTS
+// ============================================================
+
+PicoSystemState systemState;
+
+PicoUIObjects ui;
+
+NavigationState navigationState;
+
+PicoStyles styles;
+
+NotificationItem notifications[
+    PICO_MAX_NOTIFICATIONS
+];
+
+JC3248W535_Touch touchDriver;
+
+
+// ============================================================
+// 14. SYSTEM RUNTIME VARIABLES
+// ============================================================
+
+uint32_t lastClockUpdate = 0;
+
+uint32_t lastUIUpdate = 0;
+
+uint32_t lastNotificationUpdate = 0;
+
+bool uiInitialized = false;
+
+bool displayInitialized = false;
+
+bool touchInitialized = false;
+
+
+// ============================================================
+// 15. PASSWORD SYSTEM RUNTIME VARIABLES
+// ============================================================
+
+// The actual temporary password value will be initialized
+// in the password-system section.
+//
+// Do not authenticate the owner during startup.
+
+bool passwordDialogOpen = false;
+
+
+// ============================================================
+// 16. FUNCTION DECLARATIONS
+// ============================================================
+
 
 // ------------------------------------------------------------
-// Home screen styling
+// INITIALIZATION
 // ------------------------------------------------------------
 
-static void styleHomeButton(lv_obj_t *button, lv_color_t color) {
-    if (button == nullptr) return;
+void initializeUIState();
 
-    lv_obj_set_height(button, 76);
-    lv_obj_set_width(button, LV_PCT(48));
+void initializeUIStyles();
 
-    lv_obj_set_style_bg_color(
-        button,
-        color,
-        LV_STATE_DEFAULT
-    );
+void initializeDisplayObjects();
 
-    lv_obj_set_style_bg_opa(
-        button,
-        LV_OPA_70,
-        LV_STATE_DEFAULT
-    );
+void initializeTouchInput();
 
-    lv_obj_set_style_border_color(button, C_BORDER, 0);
-    lv_obj_set_style_border_width(button, 1, 0);
-    lv_obj_set_style_radius(button, 16, 0);
-    lv_obj_set_style_shadow_width(button, 0, 0);
-    lv_obj_set_style_pad_all(button, 8, 0);
-}
 
-static lv_obj_t *createHomeAppButton(
+// ------------------------------------------------------------
+// HOME SCREEN
+// ------------------------------------------------------------
+
+void createHomeScreen();
+
+void updateHomeScreen();
+
+void createOwnerDashboard();
+
+void createPublicDashboard();
+
+void updateDashboardGreeting();
+
+
+// ------------------------------------------------------------
+// NAVIGATION
+// ------------------------------------------------------------
+
+void navigateTo(UIPage page);
+
+void navigateHome();
+
+void navigateBack();
+
+void clearContent();
+
+
+// ------------------------------------------------------------
+// STATUS AND CLOCK
+// ------------------------------------------------------------
+
+void updateStatus();
+
+void updateClock();
+
+void updateSystemState();
+
+void checkSystemReadiness();
+
+
+// ------------------------------------------------------------
+// MODE AND AUTHENTICATION
+// ------------------------------------------------------------
+
+void switchMode(UIMode newMode);
+
+bool isOwnerMode();
+
+bool checkModePageAccess(UIPage page);
+
+bool verifyOwnerPassword(const char *password);
+
+bool changeOwnerPassword(
+    const char *oldPassword,
+    const char *newPassword
+);
+
+void showOwnerPasswordDialog();
+
+void closeOwnerPasswordDialog();
+
+void authenticateOwner(const char *password);
+
+
+// ------------------------------------------------------------
+// PERMISSIONS
+// ------------------------------------------------------------
+
+bool checkPermission(
+    PermissionLevel permission
+);
+
+
+// ------------------------------------------------------------
+// NOTIFICATIONS
+// ------------------------------------------------------------
+
+void showNotification(
+    const char *title,
+    const char *message,
+    uint8_t type = 0
+);
+
+void closeActiveDialog();
+
+
+// ------------------------------------------------------------
+// CONFIRMATION DIALOG
+// ------------------------------------------------------------
+
+void showConfirmationDialog(
+    const char *title,
+    const char *message
+);
+
+
+// ------------------------------------------------------------
+// EVENT SYSTEM
+// ------------------------------------------------------------
+
+void handleUIEvent(UIEvent event);
+
+void processUIEvents();
+
+void processTouchInput();
+
+
+// ------------------------------------------------------------
+// DASHBOARD CALLBACKS
+// ------------------------------------------------------------
+
+void appCardEventCallback(lv_event_t *event);
+
+void footerButtonEventCallback(lv_event_t *event);
+
+void picoCoreEventCallback(lv_event_t *event);
+
+void modeButtonEventCallback(lv_event_t *event);
+
+
+// ------------------------------------------------------------
+// DASHBOARD COMPONENTS
+// ------------------------------------------------------------
+
+lv_obj_t *createAppCard(
+    lv_obj_t *parent,
+    const char *title,
+    const char *description,
+    const char *symbol,
+    UIPage targetPage,
+    uint32_t accentColor
+);
+
+lv_obj_t *createFooterButton(
     lv_obj_t *parent,
     const char *symbol,
     const char *title,
-    lv_color_t color,
-    lv_event_cb_t callback
-) {
-    if (parent == nullptr) return nullptr;
+    uint8_t action
+);
 
-    lv_obj_t *button = lv_button_create(parent);
+lv_obj_t *createModeButton(
+    lv_obj_t *parent
+);
 
-    if (button == nullptr) return nullptr;
-
-    styleHomeButton(button, color);
-
-    lv_obj_set_flex_flow(button, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(
-        button,
-        LV_FLEX_ALIGN_CENTER,
-        LV_FLEX_ALIGN_CENTER,
-        LV_FLEX_ALIGN_CENTER
-    );
-
-    lv_obj_t *symbolLabel = lv_label_create(button);
-
-    if (symbolLabel != nullptr) {
-        lv_label_set_text(
-            symbolLabel,
-            symbol ? symbol : LV_SYMBOL_DUMMY
-        );
-
-        lv_obj_set_style_text_color(
-            symbolLabel,
-            C_WHITE,
-            0
-        );
-
-        lv_obj_set_style_text_font(
-            symbolLabel,
-            &lv_font_montserrat_20,
-            0
-        );
-    }
-
-    lv_obj_t *titleLabel = lv_label_create(button);
-
-    if (titleLabel != nullptr) {
-        lv_label_set_text(
-            titleLabel,
-            title ? title : "App"
-        );
-
-        lv_obj_set_style_text_color(
-            titleLabel,
-            C_WHITE,
-            0
-        );
-
-        lv_obj_set_style_text_font(
-            titleLabel,
-            &lv_font_montserrat_14,
-            0
-        );
-    }
-
-    if (callback != nullptr) {
-        lv_obj_add_event_cb(
-            button,
-            callback,
-            LV_EVENT_CLICKED,
-            nullptr
-        );
-    }
-
-    return button;
-}
 
 // ------------------------------------------------------------
-// App navigation callbacks
+// PASSWORD DIALOG CALLBACKS
 // ------------------------------------------------------------
 
-static void openAIAppEvent(lv_event_t *event) {
-    (void)event;
-    navigateTo(Page::AI_ASSISTANT);
-}
+void ownerPasswordCallback(lv_event_t *event);
 
-static void openBrowserAppEvent(lv_event_t *event) {
-    (void)event;
-    navigateTo(Page::BROWSER);
-}
+void cancelPasswordCallback(lv_event_t *event);
 
-static void openModelsAppEvent(lv_event_t *event) {
-    (void)event;
-    navigateTo(Page::MODELS);
-}
-
-static void openGamesAppEvent(lv_event_t *event) {
-    (void)event;
-    navigateTo(Page::GAMES);
-}
-
-static void openYouTubeAppEvent(lv_event_t *event) {
-    (void)event;
-    navigateTo(Page::VIDEO_PLAYER);
-}
-
-static void openGoogleAppEvent(lv_event_t *event) {
-    (void)event;
-    navigateTo(Page::BROWSER);
-}
-
-static void openFilesAppEvent(lv_event_t *event) {
-    (void)event;
-    navigateTo(Page::FILE_MANAGER);
-}
-
-// ------------------------------------------------------------
-// Header information
-// ------------------------------------------------------------
-
-static void createHomeHeader(lv_obj_t *parent) {
-    if (parent == nullptr) return;
-
-    lv_obj_t *header = lv_obj_create(parent);
-
-    if (header == nullptr) return;
-
-    lv_obj_set_width(header, LV_PCT(100));
-    lv_obj_set_height(header, 76);
-
-    lv_obj_set_style_bg_opa(header, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(header, 0, 0);
-    lv_obj_set_style_pad_all(header, 4, 0);
-
-    lv_obj_set_flex_flow(header, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(
-        header,
-        LV_FLEX_ALIGN_SPACE_BETWEEN,
-        LV_FLEX_ALIGN_CENTER,
-        LV_FLEX_ALIGN_CENTER
-    );
-
-    // Greeting and clock area
-    lv_obj_t *information = lv_obj_create(header);
-
-    lv_obj_set_size(information, 190, 66);
-    lv_obj_set_style_bg_opa(information, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(information, 0, 0);
-    lv_obj_set_style_pad_all(information, 2, 0);
-
-    lv_obj_set_flex_flow(information, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(information, 3, 0);
-
-    greetingLabel = makeLabel(
-        information,
-        "Hello! Welcome to PICO",
-        14,
-        C_TEXT
-    );
-
-    clockLabel = makeLabel(
-        information,
-        "--:--",
-        20,
-        C_TEXT
-    );
-
-    dateLabel = makeLabel(
-        information,
-        "Date unavailable",
-        14,
-        C_MUTED
-    );
-
-    // PICO Core at upper-right
-    lv_obj_t *core = lv_obj_create(header);
-
-    lv_obj_set_size(core, 68, 68);
-
-    lv_obj_set_style_radius(core, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(core, C_PURPLE, 0);
-    lv_obj_set_style_bg_opa(core, LV_OPA_20, 0);
-
-    lv_obj_set_style_border_color(core, C_PURPLE, 0);
-    lv_obj_set_style_border_width(core, 2, 0);
-
-    lv_obj_set_style_shadow_color(core, C_PURPLE, 0);
-    lv_obj_set_style_shadow_width(core, 8, 0);
-    lv_obj_set_style_shadow_opa(core, LV_OPA_30, 0);
-
-    picoCoreLabel = lv_label_create(core);
-
-    if (picoCoreLabel != nullptr) {
-        lv_label_set_text(picoCoreLabel, "PICO");
-
-        lv_obj_set_style_text_color(
-            picoCoreLabel,
-            C_TEXT,
-            0
-        );
-
-        lv_obj_set_style_text_font(
-            picoCoreLabel,
-            &lv_font_montserrat_14,
-            0
-        );
-
-        lv_obj_center(picoCoreLabel);
-    }
-}
-
-// ------------------------------------------------------------
-// Home status card
-// ------------------------------------------------------------
-
-static void createHomeStatus(lv_obj_t *parent) {
-    if (parent == nullptr) return;
-
-    lv_obj_t *status = lv_obj_create(parent);
-
-    if (status == nullptr) return;
-
-    lv_obj_set_width(status, LV_PCT(100));
-    lv_obj_set_height(status, 48);
-
-    lv_obj_set_style_bg_color(status, C_CARD, 0);
-    lv_obj_set_style_bg_opa(status, LV_OPA_60, 0);
-
-    lv_obj_set_style_border_color(status, C_BORDER, 0);
-    lv_obj_set_style_border_width(status, 1, 0);
-
-    lv_obj_set_style_radius(status, 12, 0);
-    lv_obj_set_style_pad_all(status, 8, 0);
-
-    lv_obj_set_flex_flow(status, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(
-        status,
-        LV_FLEX_ALIGN_SPACE_BETWEEN,
-        LV_FLEX_ALIGN_CENTER,
-        LV_FLEX_ALIGN_CENTER
-    );
-
-    networkStatusLabel = lv_label_create(status);
-
-    if (networkStatusLabel != nullptr) {
-        lv_label_set_text(networkStatusLabel, "Wi-Fi: Checking");
-
-        lv_obj_set_style_text_color(
-            networkStatusLabel,
-            C_MUTED,
-            0
-        );
-    }
-
-    lv_obj_t *modeLabel = lv_label_create(status);
-
-    if (modeLabel != nullptr) {
-        lv_label_set_text(
-            modeLabel,
-            currentMode == Mode::OWNER ? "Owner Mode" : "Public Mode"
-        );
-
-        lv_obj_set_style_text_color(
-            modeLabel,
-            C_PURPLE,
-            0
-        );
-    }
-}
-
-// ------------------------------------------------------------
-// Home app grid
-// ------------------------------------------------------------
-
-static lv_obj_t *createHomeAppGrid(lv_obj_t *parent) {
-    if (parent == nullptr) return nullptr;
-
-    lv_obj_t *grid = lv_obj_create(parent);
-
-    if (grid == nullptr) return nullptr;
-
-    lv_obj_set_width(grid, LV_PCT(100));
-    lv_obj_set_height(LV_SIZE_CONTENT);
-
-    lv_obj_set_style_bg_opa(grid, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(grid, 0, 0);
-    lv_obj_set_style_pad_all(grid, 2, 0);
-
-    lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
-
-    lv_obj_set_flex_align(
-        grid,
-        LV_FLEX_ALIGN_SPACE_BETWEEN,
-        LV_FLEX_ALIGN_CENTER,
-        LV_FLEX_ALIGN_CENTER
-    );
-
-    lv_obj_set_style_pad_row(grid, 10, 0);
-    lv_obj_set_style_pad_column(grid, 8, 0);
-
-    if (currentMode == Mode::OWNER) {
-        homeOwnerContainer = grid;
-        homePublicContainer = nullptr;
-
-        createHomeAppButton(
-            grid,
-            LV_SYMBOL_AUDIO,
-            "AI Assistant",
-            C_PURPLE,
-            openAIAppEvent
-        );
-
-        createHomeAppButton(
-            grid,
-            LV_SYMBOL_GLOBE,
-            "Browser",
-            C_BLUE,
-            openBrowserAppEvent
-        );
-
-        createHomeAppButton(
-            grid,
-            LV_SYMBOL_IMAGE,
-            "3D Models",
-            C_CYAN,
-            openModelsAppEvent
-        );
-
-        createHomeAppButton(
-            grid,
-            LV_SYMBOL_PLAY,
-            "Games",
-            C_GREEN,
-            openGamesAppEvent
-        );
-    } else {
-        homePublicContainer = grid;
-        homeOwnerContainer = nullptr;
-
-        createHomeAppButton(
-            grid,
-            LV_SYMBOL_PLAY,
-            "YouTube",
-            C_RED,
-            openYouTubeAppEvent
-        );
-
-        createHomeAppButton(
-            grid,
-            LV_SYMBOL_GLOBE,
-            "Google",
-            C_BLUE,
-            openGoogleAppEvent
-        );
-
-        createHomeAppButton(
-            grid,
-            LV_SYMBOL_DIRECTORY,
-            "My Files",
-            C_ORANGE,
-            openFilesAppEvent
-        );
-    }
-
-    return grid;
-}
-
-// ------------------------------------------------------------
-// Bottom navigation
-// ------------------------------------------------------------
-
-static void createHomeFooter(lv_obj_t *parent) {
-    if (parent == nullptr) return;
-
-    lv_obj_t *footer = lv_obj_create(parent);
-
-    if (footer == nullptr) return;
-
-    lv_obj_set_width(footer, LV_PCT(100));
-    lv_obj_set_height(54);
-
-    lv_obj_set_style_bg_color(footer, C_CARD, 0);
-    lv_obj_set_style_bg_opa(footer, LV_OPA_70, 0);
-
-    lv_obj_set_style_border_color(footer, C_BORDER, 0);
-    lv_obj_set_style_border_width(footer, 1, 0);
-
-    lv_obj_set_style_radius(footer, 14, 0);
-    lv_obj_set_style_pad_all(5, 0, 0);
-
-    lv_obj_set_flex_flow(footer, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(
-        footer,
-        LV_FLEX_ALIGN_SPACE_BETWEEN,
-        LV_FLEX_ALIGN_CENTER,
-        LV_FLEX_ALIGN_CENTER
-    );
-
-    lv_obj_t *settings = lv_button_create(footer);
-
-    if (settings != nullptr) {
-        lv_obj_set_size(settings, 86, 40);
-        lv_obj_set_style_bg_color(settings, C_BLUE, 0);
-        lv_obj_set_style_radius(settings, 10, 0);
-
-        lv_obj_t *label = lv_label_create(settings);
-        lv_label_set_text(label, LV_SYMBOL_SETTINGS " Settings");
-        lv_obj_center(label);
-
-        lv_obj_add_event_cb(
-            settings,
-            settingsButtonEvent,
-            LV_EVENT_CLICKED,
-            nullptr
-        );
-    }
-
-    lv_obj_t *wifi = lv_button_create(footer);
-
-    if (wifi != nullptr) {
-        lv_obj_set_size(wifi, 86, 40);
-        lv_obj_set_style_bg_color(wifi, C_CYAN, 0);
-        lv_obj_set_style_radius(wifi, 10, 0);
-
-        lv_obj_t *label = lv_label_create(wifi);
-        lv_label_set_text(label, LV_SYMBOL_WIFI " Wi-Fi");
-        lv_obj_center(label);
-
-        lv_obj_add_event_cb(
-            wifi,
-            networkButtonEvent,
-            LV_EVENT_CLICKED,
-            nullptr
-        );
-    }
-
-    lv_obj_t *power = lv_button_create(footer);
-
-    if (power != nullptr) {
-        lv_obj_set_size(power, 86, 40);
-        lv_obj_set_style_bg_color(power, C_RED, 0);
-        lv_obj_set_style_radius(power, 10, 0);
-
-        lv_obj_t *label = lv_label_create(power);
-        lv_label_set_text(label, LV_SYMBOL_POWER " Power");
-        lv_obj_center(label);
-
-        lv_obj_add_event_cb(
-            power,
-            powerButtonEvent,
-            LV_EVENT_CLICKED,
-            nullptr
-        );
-    }
-}
-
-// ------------------------------------------------------------
-// Home screen
-// ------------------------------------------------------------
-
-static void showHome() {
-    lv_obj_t *screen = lv_screen_active();
-
-    if (screen == nullptr) return;
-
-    lv_obj_clean(screen);
-
-    screenRoot = screen;
-
-    lv_obj_set_style_bg_color(screen, C_BG, 0);
-    lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
-
-    lv_obj_set_style_pad_all(screen, 10, 0);
-
-    lv_obj_set_flex_flow(screen, LV_FLEX_FLOW_COLUMN);
-
-    lv_obj_set_flex_align(
-        screen,
-        LV_FLEX_ALIGN_START,
-        LV_FLEX_ALIGN_CENTER,
-        LV_FLEX_ALIGN_CENTER
-    );
-
-    lv_obj_set_style_pad_row(screen, 10, 0);
-
-    // Top section
-    createHomeHeader(screen);
-
-    // Greeting/status section
-    createHomeStatus(screen);
-
-    // App buttons
-    createHomeAppGrid(screen);
-
-    // Bottom controls
-    createHomeFooter(screen);
-
-    // Initial status update
-    updateWiFiStatus();
-}
-
-// ------------------------------------------------------------
-// Home navigation callbacks
-// ------------------------------------------------------------
-
-static void homeButtonEvent(lv_event_t *event) {
-    (void)event;
-    returnHome();
-}
-
-static void settingsButtonEvent(lv_event_t *event) {
-    (void)event;
-    navigateTo(Page::SETTINGS);
-}
-
-static void networkButtonEvent(lv_event_t *event) {
-    (void)event;
-    navigateTo(Page::NETWORK);
-}
-
-static void powerButtonEvent(lv_event_t *event) {
-    (void)event;
-    navigateTo(Page::POWER);
-}
-
-// ------------------------------------------------------------
-// Date and time display
-// Note: actual clock requires a valid system time source.
-// ------------------------------------------------------------
-
-static void updateHomeClock() {
-    if (clockLabel == nullptr || dateLabel == nullptr) return;
-
-    struct tm timeInfo;
-
-    if (getLocalTime(&timeInfo, 10)) {
-        char timeText[16];
-        char dateText[32];
-
-        strftime(
-            timeText,
-            sizeof(timeText),
-            "%I:%M %p",
-            &timeInfo
-        );
-
-        strftime(
-            dateText,
-            sizeof(dateText),
-            "%d %b %Y",
-            &timeInfo
-        );
-
-        lv_label_set_text(clockLabel, timeText);
-        lv_label_set_text(dateLabel, dateText);
-    } else {
-        lv_label_set_text(clockLabel, "--:--");
-        lv_label_set_text(dateLabel, "Time not synchronized");
-    }
-}
 
 // ============================================================
-// END OF PART 2/7
-// Continue directly with PART 3/7 in the same file.
-// ============================================================
-// ============================================================
-// PART 3-A/3 — WIFI STATE AND NETWORK LIST
+// 17. HELPER FUNCTION
+// COLOR CONVERSION
 // ============================================================
 
-static lv_obj_t *hotspotSSIDInput = nullptr;
-static lv_obj_t *hotspotPasswordInput = nullptr;
-static lv_obj_t *upstreamSSIDInput = nullptr;
-static lv_obj_t *upstreamPasswordInput = nullptr;
+lv_color_t picoColor(uint32_t hexColor) {
 
-static lv_obj_t *wifiScanStatusLabel = nullptr;
-static lv_obj_t *wifiIPLabel = nullptr;
-static lv_obj_t *wifiRSSILabel = nullptr;
-static lv_obj_t *wifiQualityLabel = nullptr;
-static lv_obj_t *hotspotStatusLabel = nullptr;
-static lv_obj_t *repeaterStatusLabel = nullptr;
-static lv_obj_t *clientCountLabel = nullptr;
-static lv_obj_t *signalAnalysisLabel = nullptr;
-
-static String configuredHotspotSSID = "PICO-HOTSPOT";
-static String configuredHotspotPassword;
-static String configuredUpstreamSSID;
-static String configuredUpstreamPassword;
-
-static bool wifiScanInProgress = false;
-static int lastScanResult = 0;
-
-// ------------------------------------------------------------
-// Label helper
-// ------------------------------------------------------------
-
-static void setLabelText(
-    lv_obj_t *label,
-    const String &text
-) {
-    if (label != nullptr) {
-        lv_label_set_text(label, text.c_str());
-    }
+    return lv_color_hex(hexColor);
 }
 
-// ------------------------------------------------------------
-// Wi-Fi status
-// ------------------------------------------------------------
 
-static void updateWiFiStatus() {
-    const bool connected =
-        WiFiManagerPico::isConnected();
-
-    const bool connecting =
-        WiFiManagerPico::isConnecting();
-
-    if (networkStatusLabel != nullptr) {
-        String text;
-
-        if (connected) {
-            text = "Connected: ";
-            text += WiFiManagerPico::getSSID();
-        } else if (connecting) {
-            text = "Connecting...";
-        } else {
-            text = "Disconnected";
-        }
-
-        setLabelText(networkStatusLabel, text);
-    }
-
-    if (wifiIPLabel != nullptr) {
-        String text = "IP: ";
-
-        text += connected
-            ? WiFiManagerPico::getIP()
-            : "Unavailable";
-
-        setLabelText(wifiIPLabel, text);
-    }
-
-    if (wifiRSSILabel != nullptr) {
-        String text = "RSSI: ";
-
-        if (connected) {
-            text += String(WiFiManagerPico::getRSSI());
-            text += " dBm";
-        } else {
-            text += "Unavailable";
-        }
-
-        setLabelText(wifiRSSILabel, text);
-    }
-
-    if (wifiQualityLabel != nullptr) {
-        String text = "Signal quality: ";
-
-        if (connected) {
-            int rssi = WiFiManagerPico::getRSSI();
-
-            text += WiFiSignalTools::getQualityText(rssi);
-            text += " (";
-            text += String(WiFiSignalTools::getQuality(rssi));
-            text += "%)";
-        } else {
-            text += "Unavailable";
-        }
-
-        setLabelText(wifiQualityLabel, text);
-    }
-
-    if (signalQualityLabel != nullptr) {
-        setLabelText(
-            signalQualityLabel,
-            connected
-                ? WiFiSignalTools::getQualityText(
-                    WiFiManagerPico::getRSSI()
-                  )
-                : "Signal unavailable"
-        );
-    }
-
-    if (hotspotStatusLabel != nullptr) {
-        setLabelText(
-            hotspotStatusLabel,
-            WiFiManagerPico::isHotspotActive()
-                ? "Hotspot: Active"
-                : "Hotspot: Inactive"
-        );
-    }
-
-    if (repeaterStatusLabel != nullptr) {
-        String text;
-
-        if (WiFiManagerPico::isRepeaterConnected()) {
-            text = "Repeater: Connected";
-        } else if (WiFiManagerPico::isRepeaterEnabled()) {
-            text = "Repeater: Enabled";
-        } else {
-            text = "Repeater: Disabled";
-        }
-
-        setLabelText(repeaterStatusLabel, text);
-    }
-
-    if (advancedWiFiStatusLabel != nullptr) {
-        String text;
-
-        text += "Wi-Fi: ";
-        text += connected ? "Connected" : "Disconnected";
-
-        text += "\nHotspot: ";
-        text += WiFiManagerPico::isHotspotActive()
-            ? "Active" : "Inactive";
-
-        text += "\nRepeater: ";
-        text += WiFiManagerPico::isRepeaterEnabled()
-            ? "Enabled" : "Disabled";
-
-        text += "\nInternet sharing: ";
-        text += WiFiManagerPico::isInternetSharingActive()
-            ? "Active" : "Inactive";
-
-        setLabelText(advancedWiFiStatusLabel, text);
-    }
-}
-
-// ------------------------------------------------------------
-// Signal analysis
-// ------------------------------------------------------------
-
-static void updateSignalAnalysis() {
-    if (signalAnalysisLabel == nullptr) return;
-
-    if (!WiFiManagerPico::isConnected()) {
-        setLabelText(
-            signalAnalysisLabel,
-            "Connect to Wi-Fi to analyze signal."
-        );
-        return;
-    }
-
-    int rssi = WiFiManagerPico::getRSSI();
-
-    String text;
-
-    text += "Signal strength: ";
-    text += String(rssi);
-    text += " dBm\n";
-
-    text += "Quality: ";
-    text += WiFiSignalTools::getQualityText(rssi);
-    text += "\n";
-
-    text += "Estimated quality: ";
-    text += String(WiFiSignalTools::getQuality(rssi));
-    text += "%\n";
-
-    if (rssi >= -50) {
-        text += "Status: Excellent";
-    } else if (rssi >= -60) {
-        text += "Status: Good";
-    } else if (rssi >= -70) {
-        text += "Status: Fair";
-    } else if (rssi >= -80) {
-        text += "Status: Weak";
-    } else {
-        text += "Status: Very weak";
-    }
-
-    setLabelText(signalAnalysisLabel, text);
-}
-
-// ------------------------------------------------------------
-// Available network list
-// ------------------------------------------------------------
-
-static void updateNetworkList() {
-    if (wifiNetworkList == nullptr) return;
-
-    lv_obj_clean(wifiNetworkList);
-
-    int count = WiFiManagerPico::getNetworkCount();
-
-    if (count <= 0) {
-        makeLabel(
-            wifiNetworkList,
-            "No networks found. Scan again.",
-            14,
-            C_MUTED
-        );
-        return;
-    }
-
-    int displayCount =
-        count > MAX_WIFI_NETWORKS
-            ? MAX_WIFI_NETWORKS
-            : count;
-
-    for (int i = 0; i < displayCount; i++) {
-        String ssid =
-            WiFiManagerPico::getNetworkSSID(i);
-
-        int rssi =
-            WiFiManagerPico::getNetworkRSSI(i);
-
-        bool secure =
-            WiFiManagerPico::isNetworkSecure(i);
-
-        String text = ssid;
-
-        text += "\n";
-        text += String(rssi);
-        text += " dBm | ";
-        text += secure ? "Protected" : "Open";
-
-        lv_obj_t *button =
-            lv_button_create(wifiNetworkList);
-
-        if (button == nullptr) continue;
-
-        lv_obj_set_width(button, LV_PCT(100));
-        lv_obj_set_height(button, 52);
-
-        lv_obj_set_style_bg_color(
-            button,
-            C_CARD,
-            LV_STATE_DEFAULT
-        );
-
-        lv_obj_set_style_border_color(button, C_BORDER, 0);
-        lv_obj_set_style_border_width(button, 1, 0);
-        lv_obj_set_style_radius(button, 10, 0);
-
-        lv_obj_t *label = lv_label_create(button);
-
-        lv_label_set_text(label, text.c_str());
-        lv_obj_set_style_text_color(label, C_TEXT, 0);
-        lv_obj_center(label);
-
-        lv_obj_add_event_cb(
-            button,
-            wifiNetworkSelectEvent,
-            LV_EVENT_CLICKED,
-            (void *)(intptr_t)i
-        );
-    }
-}
-
-// ------------------------------------------------------------
-// Saved network list
-// ------------------------------------------------------------
-
-static void updateSavedNetworkList() {
-    if (savedNetworkList == nullptr) return;
-
-    lv_obj_clean(savedNetworkList);
-
-    int count =
-        WiFiManagerPico::getSavedNetworkCount();
-
-    if (count <= 0) {
-        makeLabel(
-            savedNetworkList,
-            "No saved Wi-Fi networks.",
-            14,
-            C_MUTED
-        );
-        return;
-    }
-
-    int displayCount =
-        count > MAX_SAVED_NETWORKS
-            ? MAX_SAVED_NETWORKS
-            : count;
-
-    for (int i = 0; i < displayCount; i++) {
-        String ssid =
-            WiFiManagerPico::getSavedNetworkSSID(i);
-
-        lv_obj_t *card = makeCard(savedNetworkList);
-
-        if (card == nullptr) continue;
-
-        makeLabel(card, ssid.c_str(), 14, C_TEXT);
-
-        lv_obj_t *connectButton =
-            lv_button_create(card);
-
-        if (connectButton != nullptr) {
-            lv_obj_set_width(connectButton, LV_PCT(100));
-            lv_obj_set_height(connectButton, 36);
-
-            lv_obj_set_style_bg_color(
-                connectButton,
-                C_GREEN,
-                0
-            );
-
-            lv_obj_t *label = lv_label_create(connectButton);
-            lv_label_set_text(label, "Connect");
-            lv_obj_center(label);
-
-            lv_obj_add_event_cb(
-                connectButton,
-                savedNetworkConnectEvent,
-                LV_EVENT_CLICKED,
-                (void *)(intptr_t)i
-            );
-        }
-
-        lv_obj_t *forgetButton =
-            lv_button_create(card);
-
-        if (forgetButton != nullptr) {
-            lv_obj_set_width(forgetButton, LV_PCT(100));
-            lv_obj_set_height(forgetButton, 36);
-
-            lv_obj_set_style_bg_color(
-                forgetButton,
-                C_RED,
-                0
-            );
-
-            lv_obj_t *label = lv_label_create(forgetButton);
-            lv_label_set_text(label, "Forget Network");
-            lv_obj_center(label);
-
-            lv_obj_add_event_cb(
-                forgetButton,
-                savedNetworkDeleteEvent,
-                LV_EVENT_CLICKED,
-                (void *)(intptr_t)i
-            );
-        }
-    }
-}
 // ============================================================
-// PART 3-B/3 — WIFI CONNECTION AND NETWORK PAGE
+// END OF PART 1
+// ============================================================
+// ============================================================
+// YEASIN AI POCKET - PICO
+// PART 2 / 10
+// UI INITIALIZATION AND MAIN LAYOUT
+// Compatible target: LVGL 9.2.2
 // ============================================================
 
-// ------------------------------------------------------------
-// Scan
-// ------------------------------------------------------------
 
-static void wifiScanEvent(lv_event_t *event) {
-    (void)event;
-
-    if (!wifiEnabled) {
-        setLabelText(
-            wifiScanStatusLabel,
-            "Wi-Fi is disabled."
-        );
-        return;
-    }
-
-    if (wifiScanInProgress) return;
-
-    wifiScanInProgress = true;
-
-    setLabelText(
-        wifiScanStatusLabel,
-        "Scanning networks..."
-    );
-
-    lastScanResult = WiFiManagerPico::scan();
-
-    wifiScanInProgress = false;
-
-    if (lastScanResult >= 0) {
-        updateNetworkList();
-
-        String text = "Found ";
-        text += String(lastScanResult);
-        text += " networks.";
-
-        setLabelText(wifiScanStatusLabel, text);
-    } else {
-        setLabelText(
-            wifiScanStatusLabel,
-            "Network scan failed."
-        );
-    }
-}
-
-// ------------------------------------------------------------
-// Enable / disable Wi-Fi
-// ------------------------------------------------------------
-
-static void wifiToggleEvent(lv_event_t *event) {
-    lv_obj_t *toggle = lv_event_get_target(event);
-
-    wifiEnabled = lv_obj_has_state(
-        toggle,
-        LV_STATE_CHECKED
-    );
-
-    WiFiManagerPico::setEnabled(wifiEnabled);
-
-    if (!wifiEnabled) {
-        WiFiManagerPico::disconnect();
-    }
-
-    updateWiFiStatus();
-}
-
-// ------------------------------------------------------------
-// Disconnect
-// ------------------------------------------------------------
-
-static void wifiDisconnectEvent(lv_event_t *event) {
-    (void)event;
-
-    WiFiManagerPico::disconnect();
-
-    pendingWiFiConnection = false;
-    pendingWiFiSave = false;
-
-    updateWiFiStatus();
-}
-
-// ------------------------------------------------------------
-// Select network
-// ------------------------------------------------------------
-
-static void wifiNetworkSelectEvent(lv_event_t *event) {
-    int index =
-        (int)(intptr_t)lv_event_get_user_data(event);
-
-    if (index < 0 ||
-        index >= WiFiManagerPico::getNetworkCount()) {
-        return;
-    }
-
-    selectedNetworkIndex = index;
-
-    selectedSSID =
-        WiFiManagerPico::getNetworkSSID(index);
-
-    bool secure =
-        WiFiManagerPico::isNetworkSecure(index);
-
-    if (selectedNetworkLabel != nullptr) {
-        setLabelText(
-            selectedNetworkLabel,
-            selectedSSID
-        );
-    }
-
-    if (selectedNetworkSecurityLabel != nullptr) {
-        setLabelText(
-            selectedNetworkSecurityLabel,
-            secure
-                ? "Password required"
-                : "Open network"
-        );
-    }
-
-    if (wifiPasswordInput != nullptr) {
-        lv_textarea_set_text(wifiPasswordInput, "");
-    }
-}
-
-// ------------------------------------------------------------
-// Password visibility
-// ------------------------------------------------------------
-
-static void wifiPasswordToggleEvent(lv_event_t *event) {
-    (void)event;
-
-    if (wifiPasswordInput == nullptr) return;
-
-    passwordVisible = !passwordVisible;
-
-    lv_textarea_set_password_mode(
-        wifiPasswordInput,
-        !passwordVisible
-    );
-}
-
-// ------------------------------------------------------------
-// Connect
-// ------------------------------------------------------------
-
-static void wifiConnectEvent(lv_event_t *event) {
-    (void)event;
-
-    if (!wifiEnabled) return;
-
-    if (selectedNetworkIndex < 0 ||
-        selectedSSID.isEmpty()) {
-        setLabelText(
-            networkStatusLabel,
-            "Select a network first."
-        );
-        return;
-    }
-
-    const char *password = "";
-
-    if (wifiPasswordInput != nullptr) {
-        password = lv_textarea_get_text(
-            wifiPasswordInput
-        );
-    }
-
-    pendingWiFiPassword =
-        password ? password : "";
-
-    pendingWiFiSave = true;
-
-    bool accepted = WiFiManagerPico::connect(
-        selectedSSID.c_str(),
-        pendingWiFiPassword.c_str()
-    );
-
-    if (accepted) {
-        pendingWiFiConnection = true;
-
-        setLabelText(
-            networkStatusLabel,
-            "Connecting..."
-        );
-    } else {
-        pendingWiFiConnection = false;
-        pendingWiFiSave = false;
-
-        setLabelText(
-            networkStatusLabel,
-            "Connection request failed."
-        );
-    }
-}
-
-// ------------------------------------------------------------
-// Saved network connect
-// ------------------------------------------------------------
-
-static void savedNetworkConnectEvent(lv_event_t *event) {
-    int index =
-        (int)(intptr_t)lv_event_get_user_data(event);
-
-    if (index < 0 ||
-        index >= WiFiManagerPico::getSavedNetworkCount()) {
-        return;
-    }
-
-    if (WiFiManagerPico::connectSavedNetwork(index)) {
-        pendingWiFiConnection = true;
-        pendingWiFiSave = false;
-
-        setLabelText(
-            networkStatusLabel,
-            "Connecting to saved network..."
-        );
-    }
-
-    updateWiFiStatus();
-}
-
-// ------------------------------------------------------------
-// Forget network
-// ------------------------------------------------------------
-
-static void savedNetworkDeleteEvent(lv_event_t *event) {
-    int index =
-        (int)(intptr_t)lv_event_get_user_data(event);
-
-    if (index < 0 ||
-        index >= WiFiManagerPico::getSavedNetworkCount()) {
-        return;
-    }
-
-    String ssid =
-        WiFiManagerPico::getSavedNetworkSSID(index);
-
-    WiFiManagerPico::removeSavedNetwork(ssid.c_str());
-
-    updateSavedNetworkList();
-}
-
-// ------------------------------------------------------------
-// Wi-Fi page
-// ------------------------------------------------------------
-
-static void showWiFi() {
-    lv_obj_t *page = makeScrollPage("Wi-Fi");
-
-    if (page == nullptr) return;
-
-    lv_obj_t *statusCard = makeCard(page);
-
-    makeLabel(
-        statusCard,
-        "Connection Status",
-        20,
-        C_TEXT
-    );
-
-    networkStatusLabel =
-        makeLabel(statusCard, "Checking...", 14, C_MUTED);
-
-    wifiIPLabel =
-        makeLabel(statusCard, "IP: Unavailable", 14, C_MUTED);
-
-    wifiRSSILabel =
-        makeLabel(statusCard, "RSSI: Unavailable", 14, C_MUTED);
-
-    wifiQualityLabel =
-        makeLabel(statusCard, "Signal: Unknown", 14, C_MUTED);
-
-    lv_obj_t *controlCard = makeCard(page);
-
-    makeLabel(controlCard, "Wi-Fi Controls", 20, C_TEXT);
-
-    makeSwitch(
-        controlCard,
-        "Enable Wi-Fi",
-        wifiEnabled,
-        wifiToggleEvent
-    );
-
-    makeButton(
-        controlCard,
-        "Scan Networks",
-        C_BLUE,
-        wifiScanEvent
-    );
-
-    makeButton(
-        controlCard,
-        "Disconnect",
-        C_RED,
-        wifiDisconnectEvent
-    );
-
-    wifiScanStatusLabel =
-        makeLabel(controlCard, "Ready to scan.", 14, C_MUTED);
-
-    lv_obj_t *networkCard = makeCard(page);
-
-    makeLabel(
-        networkCard,
-        "Available Networks",
-        20,
-        C_TEXT
-    );
-
-    wifiNetworkList = lv_obj_create(networkCard);
-
-    lv_obj_set_width(wifiNetworkList, LV_PCT(100));
-    lv_obj_set_height(wifiNetworkList, LV_SIZE_CONTENT);
-
-    lv_obj_set_style_bg_opa(wifiNetworkList, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(wifiNetworkList, 0, 0);
-
-    lv_obj_set_flex_flow(
-        wifiNetworkList,
-        LV_FLEX_FLOW_COLUMN
-    );
-
-    lv_obj_set_style_pad_row(wifiNetworkList, 6, 0);
-
-    lv_obj_t *passwordCard = makeCard(page);
-
-    makeLabel(
-        passwordCard,
-        "Network Password",
-        20,
-        C_TEXT
-    );
-
-    selectedNetworkLabel =
-        makeLabel(
-            passwordCard,
-            "Select a network",
-            14,
-            C_MUTED
-        );
-
-    selectedNetworkSecurityLabel =
-        makeLabel(
-            passwordCard,
-            "Network security unknown",
-            14,
-            C_MUTED
-        );
-
-    wifiPasswordInput =
-        lv_textarea_create(passwordCard);
-
-    lv_obj_set_width(wifiPasswordInput, LV_PCT(100));
-
-    lv_textarea_set_one_line(wifiPasswordInput, true);
-    lv_textarea_set_password_mode(wifiPasswordInput, true);
-
-    lv_textarea_set_placeholder_text(
-        wifiPasswordInput,
-        "Enter network password"
-    );
-
-    makeButton(
-        passwordCard,
-        "Show / Hide Password",
-        C_PURPLE,
-        wifiPasswordToggleEvent
-    );
-
-    makeButton(
-        passwordCard,
-        "Connect",
-        C_GREEN,
-        wifiConnectEvent
-    );
-
-    lv_obj_t *savedCard = makeCard(page);
-
-    makeLabel(savedCard, "Saved Networks", 20, C_TEXT);
-
-    savedNetworkList = lv_obj_create(savedCard);
-
-    lv_obj_set_width(savedNetworkList, LV_PCT(100));
-    lv_obj_set_height(savedNetworkList, LV_SIZE_CONTENT);
-
-    lv_obj_set_style_bg_opa(savedNetworkList, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(savedNetworkList, 0, 0);
-
-    lv_obj_set_flex_flow(
-        savedNetworkList,
-        LV_FLEX_FLOW_COLUMN
-    );
-
-    lv_obj_set_style_pad_row(savedNetworkList, 8, 0);
-
-    makeButton(
-        page,
-        "Advanced Wi-Fi Settings",
-        C_PURPLE,
-        [](lv_event_t *event) {
-            (void)event;
-            showWiFiAdvanced();
-        }
-    );
-
-    updateWiFiStatus();
-    updateNetworkList();
-    updateSavedNetworkList();
-    updateSignalAnalysis();
-}
 // ============================================================
-// PART 3-C/3 — HOTSPOT, REPEATER AND CLIENT MANAGEMENT
+// 1. INTERNAL INITIALIZATION FLAGS
 // ============================================================
 
-// ------------------------------------------------------------
-// Advanced Wi-Fi page
-// ------------------------------------------------------------
+bool picoStylesInitialized = false;
 
-static void showWiFiAdvanced() {
-    lv_obj_t *page = makeScrollPage("Advanced Wi-Fi");
 
-    if (page == nullptr) return;
+// ============================================================
+// 2. INITIALIZE SYSTEM STATE
+// ============================================================
 
-    lv_obj_t *statusCard = makeCard(page);
+void initializeUIState() {
 
-    makeLabel(statusCard, "Network Overview", 20, C_TEXT);
+    // --------------------------------------------------------
+    // STARTUP MODE
+    // --------------------------------------------------------
 
-    advancedWiFiStatusLabel =
-        makeLabel(statusCard, "Loading...", 14, C_MUTED);
+    systemState.mode = UIMode::PUBLIC;
 
-    lv_obj_t *signalCard = makeCard(page);
+    systemState.currentPage = UIPage::HOME;
 
-    makeLabel(signalCard, "Signal Analysis", 20, C_TEXT);
+    systemState.previousPage = UIPage::HOME;
 
-    signalAnalysisLabel =
-        makeLabel(
-            signalCard,
-            "Checking signal...",
-            14,
-            C_MUTED
-        );
+    systemState.status = SystemStatus::INITIALIZING;
 
-    makeButton(
-        signalCard,
-        "Refresh Signal Analysis",
-        C_BLUE,
-        [](lv_event_t *event) {
-            (void)event;
-            updateSignalAnalysis();
-        }
+
+    // --------------------------------------------------------
+    // HARDWARE STATUS
+    // --------------------------------------------------------
+
+    systemState.displayReady = false;
+
+    systemState.touchReady = false;
+
+    systemState.storageReady = false;
+
+    systemState.wifiReady = false;
+
+    systemState.audioReady = false;
+
+
+    // --------------------------------------------------------
+    // AUDIO STATUS
+    // --------------------------------------------------------
+
+    systemState.micAvailable = false;
+
+    systemState.speakerAvailable = false;
+
+
+    // --------------------------------------------------------
+    // AI STATUS
+    // --------------------------------------------------------
+
+    systemState.aiAvailable = false;
+
+    systemState.cloudAvailable = false;
+
+    systemState.voiceAvailable = false;
+
+    systemState.wakeWordAvailable = false;
+
+
+    // --------------------------------------------------------
+    // NETWORK STATUS
+    // --------------------------------------------------------
+
+    systemState.hotspotEnabled = false;
+
+    systemState.repeaterEnabled = false;
+
+
+    // --------------------------------------------------------
+    // OWNER AUTHENTICATION
+    // --------------------------------------------------------
+
+    // Owner Mode must not be authenticated at startup.
+
+    systemState.ownerAuthenticated = false;
+
+
+    // --------------------------------------------------------
+    // INTERFACE STATUS
+    // --------------------------------------------------------
+
+    systemState.screenLocked = false;
+
+    systemState.notificationAvailable = false;
+
+
+    // --------------------------------------------------------
+    // DISPLAY SETTINGS
+    // --------------------------------------------------------
+
+    systemState.brightness = PICO_DEFAULT_BRIGHTNESS;
+
+    systemState.brightnessControlAvailable = true;
+
+
+    // --------------------------------------------------------
+    // SOUND SETTINGS
+    // --------------------------------------------------------
+
+    systemState.volume = PICO_DEFAULT_VOLUME;
+
+    // Actual sound control requires compatible audio hardware.
+
+    systemState.soundControlAvailable = false;
+
+
+    // --------------------------------------------------------
+    // TEXT STATUS
+    // --------------------------------------------------------
+
+    strncpy(
+        systemState.timeText,
+        "00:00",
+        sizeof(systemState.timeText) - 1
     );
 
-    // Hotspot configuration
-    lv_obj_t *hotspotCard = makeCard(page);
-
-    makeLabel(
-        hotspotCard,
-        "Hotspot Configuration",
-        20,
-        C_TEXT
+    strncpy(
+        systemState.dateText,
+        "Loading...",
+        sizeof(systemState.dateText) - 1
     );
 
-    hotspotStatusLabel =
-        makeLabel(
-            hotspotCard,
-            "Hotspot inactive",
-            14,
-            C_MUTED
-        );
-
-    hotspotSSIDInput = lv_textarea_create(hotspotCard);
-
-    lv_obj_set_width(hotspotSSIDInput, LV_PCT(100));
-
-    lv_textarea_set_one_line(hotspotSSIDInput, true);
-
-    lv_textarea_set_placeholder_text(
-        hotspotSSIDInput,
-        "Hotspot name"
+    strncpy(
+        systemState.statusText,
+        "Starting PICO...",
+        sizeof(systemState.statusText) - 1
     );
 
-    lv_textarea_set_text(
-        hotspotSSIDInput,
-        configuredHotspotSSID.c_str()
-    );
 
-    hotspotPasswordInput =
-        lv_textarea_create(hotspotCard);
+    // --------------------------------------------------------
+    // RESET NAVIGATION
+    // --------------------------------------------------------
 
-    lv_obj_set_width(hotspotPasswordInput, LV_PCT(100));
+    navigationState.count = 0;
 
-    lv_textarea_set_one_line(hotspotPasswordInput, true);
+    navigationState.currentIndex = -1;
 
-    lv_textarea_set_password_mode(
-        hotspotPasswordInput,
-        true
-    );
+    for (
+        uint8_t i = 0;
+        i < PICO_MAX_NAV_HISTORY;
+        i++
+    ) {
 
-    lv_textarea_set_placeholder_text(
-        hotspotPasswordInput,
-        "Password (minimum 8 characters)"
-    );
+        navigationState.history[i] = UIPage::HOME;
+    }
 
-    makeButton(
-        hotspotCard,
-        "Start / Update Hotspot",
-        C_GREEN,
-        [](lv_event_t *event) {
-            (void)event;
 
-            configuredHotspotSSID =
-                lv_textarea_get_text(hotspotSSIDInput);
+    // --------------------------------------------------------
+    // RESET NOTIFICATIONS
+    // --------------------------------------------------------
 
-            configuredHotspotPassword =
-                lv_textarea_get_text(hotspotPasswordInput);
+    for (
+        uint8_t i = 0;
+        i < PICO_MAX_NOTIFICATIONS;
+        i++
+    ) {
 
-            startHotspot();
-        }
-    );
+        notifications[i].title[0] = '\0';
 
-    makeButton(
-        hotspotCard,
-        "Stop Hotspot",
-        C_RED,
-        [](lv_event_t *event) {
-            (void)event;
-            stopHotspot();
-        }
-    );
+        notifications[i].message[0] = '\0';
 
-    // Repeater configuration
-    lv_obj_t *repeaterCard = makeCard(page);
+        notifications[i].type = 0;
 
-    makeLabel(
-        repeaterCard,
-        "Wi-Fi Repeater",
-        20,
-        C_TEXT
-    );
+        notifications[i].createdAt = 0;
 
-    repeaterStatusLabel =
-        makeLabel(
-            repeaterCard,
-            "Repeater inactive",
-            14,
-            C_MUTED
-        );
+        notifications[i].active = false;
+    }
 
-    upstreamSSIDInput =
-        lv_textarea_create(repeaterCard);
 
-    lv_obj_set_width(upstreamSSIDInput, LV_PCT(100));
+    // --------------------------------------------------------
+    // RESET RUNTIME FLAGS
+    // --------------------------------------------------------
 
-    lv_textarea_set_one_line(upstreamSSIDInput, true);
+    lastClockUpdate = 0;
 
-    lv_textarea_set_placeholder_text(
-        upstreamSSIDInput,
-        "Upstream Wi-Fi name"
-    );
+    lastUIUpdate = 0;
 
-    upstreamPasswordInput =
-        lv_textarea_create(repeaterCard);
+    lastNotificationUpdate = 0;
 
-    lv_obj_set_width(upstreamPasswordInput, LV_PCT(100));
+    uiInitialized = false;
 
-    lv_textarea_set_one_line(upstreamPasswordInput, true);
+    displayInitialized = false;
 
-    lv_textarea_set_password_mode(
-        upstreamPasswordInput,
-        true
-    );
+    touchInitialized = false;
 
-    lv_textarea_set_placeholder_text(
-        upstreamPasswordInput,
-        "Upstream Wi-Fi password"
-    );
-
-    repeaterPasswordInput =
-        lv_textarea_create(repeaterCard);
-
-    lv_obj_set_width(repeaterPasswordInput, LV_PCT(100));
-
-    lv_textarea_set_one_line(repeaterPasswordInput, true);
-
-    lv_textarea_set_password_mode(
-        repeaterPasswordInput,
-        true
-    );
-
-    lv_textarea_set_placeholder_text(
-        repeaterPasswordInput,
-        "New PICO hotspot password"
-    );
-
-    makeButton(
-        repeaterCard,
-        "Start Repeater",
-        C_GREEN,
-        repeaterStartEvent
-    );
-
-    makeButton(
-        repeaterCard,
-        "Stop Repeater",
-        C_RED,
-        repeaterStopEvent
-    );
-
-    makeButton(
-        page,
-        "Connected Devices",
-        C_BLUE,
-        [](lv_event_t *event) {
-            (void)event;
-            showConnectedDevices();
-        }
-    );
-
-    updateWiFiStatus();
-    updateSignalAnalysis();
+    passwordDialogOpen = false;
 }
 
-// ------------------------------------------------------------
-// Hotspot start
-// ------------------------------------------------------------
 
-static void startHotspot() {
-    if (configuredHotspotSSID.isEmpty() ||
-        configuredHotspotPassword.length() < 8) {
+// ============================================================
+// 3. INITIALIZE UI STYLES
+// ============================================================
 
-        setLabelText(
-            hotspotStatusLabel,
-            "Enter a valid SSID and password."
+void initializeUIStyles() {
+
+    if (picoStylesInitialized) {
+        return;
+    }
+
+
+    // --------------------------------------------------------
+    // GLASS STYLE
+    // --------------------------------------------------------
+
+    lv_style_init(&styles.glass);
+
+    lv_style_set_bg_color(
+        &styles.glass,
+        picoColor(0xFFFFFF)
+    );
+
+    lv_style_set_bg_opa(
+        &styles.glass,
+        LV_OPA_80
+    );
+
+    lv_style_set_radius(
+        &styles.glass,
+        18
+    );
+
+    lv_style_set_border_width(
+        &styles.glass,
+        1
+    );
+
+    lv_style_set_border_color(
+        &styles.glass,
+        picoColor(0xE4EAF4)
+    );
+
+    lv_style_set_pad_all(
+        &styles.glass,
+        8
+    );
+
+
+    // --------------------------------------------------------
+    // GLASS BORDER STYLE
+    // --------------------------------------------------------
+
+    lv_style_init(&styles.glassBorder);
+
+    lv_style_set_border_width(
+        &styles.glassBorder,
+        1
+    );
+
+    lv_style_set_border_color(
+        &styles.glassBorder,
+        picoColor(0xE4EAF4)
+    );
+
+    lv_style_set_radius(
+        &styles.glassBorder,
+        16
+    );
+
+
+    // --------------------------------------------------------
+    // PRIMARY BUTTON STYLE
+    // --------------------------------------------------------
+
+    lv_style_init(&styles.primaryButton);
+
+    lv_style_set_bg_color(
+        &styles.primaryButton,
+        picoColor(0x4A8DFF)
+    );
+
+    lv_style_set_bg_opa(
+        &styles.primaryButton,
+        LV_OPA_COVER
+    );
+
+    lv_style_set_radius(
+        &styles.primaryButton,
+        14
+    );
+
+    lv_style_set_border_width(
+        &styles.primaryButton,
+        0
+    );
+
+    lv_style_set_text_color(
+        &styles.primaryButton,
+        picoColor(0xFFFFFF)
+    );
+
+
+    // --------------------------------------------------------
+    // SECONDARY BUTTON STYLE
+    // --------------------------------------------------------
+
+    lv_style_init(&styles.secondaryButton);
+
+    lv_style_set_bg_color(
+        &styles.secondaryButton,
+        picoColor(0xFFFFFF)
+    );
+
+    lv_style_set_bg_opa(
+        &styles.secondaryButton,
+        LV_OPA_COVER
+    );
+
+    lv_style_set_border_width(
+        &styles.secondaryButton,
+        1
+    );
+
+    lv_style_set_border_color(
+        &styles.secondaryButton,
+        picoColor(0xE4EAF4)
+    );
+
+    lv_style_set_radius(
+        &styles.secondaryButton,
+        14
+    );
+
+    lv_style_set_text_color(
+        &styles.secondaryButton,
+        picoColor(0x202A44)
+    );
+
+
+    // --------------------------------------------------------
+    // HEADING STYLE
+    // --------------------------------------------------------
+
+    lv_style_init(&styles.heading);
+
+    lv_style_set_text_color(
+        &styles.heading,
+        picoColor(0x202A44)
+    );
+
+    lv_style_set_text_font(
+        &styles.heading,
+        &lv_font_montserrat_18
+    );
+
+
+    // --------------------------------------------------------
+    // BODY STYLE
+    // --------------------------------------------------------
+
+    lv_style_init(&styles.body);
+
+    lv_style_set_text_color(
+        &styles.body,
+        picoColor(0x202A44)
+    );
+
+    lv_style_set_text_font(
+        &styles.body,
+        &lv_font_montserrat_14
+    );
+
+
+    // --------------------------------------------------------
+    // SECONDARY TEXT STYLE
+    // --------------------------------------------------------
+
+    lv_style_init(&styles.secondaryText);
+
+    lv_style_set_text_color(
+        &styles.secondaryText,
+        picoColor(0x77839A)
+    );
+
+    lv_style_set_text_font(
+        &styles.secondaryText,
+        &lv_font_montserrat_14
+    );
+
+
+    // --------------------------------------------------------
+    // FOOTER BUTTON STYLE
+    // --------------------------------------------------------
+
+    lv_style_init(&styles.footerButton);
+
+    lv_style_set_bg_color(
+        &styles.footerButton,
+        picoColor(0xFFFFFF)
+    );
+
+    lv_style_set_bg_opa(
+        &styles.footerButton,
+        LV_OPA_80
+    );
+
+    lv_style_set_border_width(
+        &styles.footerButton,
+        1
+    );
+
+    lv_style_set_border_color(
+        &styles.footerButton,
+        picoColor(0xE4EAF4)
+    );
+
+    lv_style_set_radius(
+        &styles.footerButton,
+        12
+    );
+
+    lv_style_set_text_color(
+        &styles.footerButton,
+        picoColor(0x202A44)
+    );
+
+
+    // --------------------------------------------------------
+    // PICO CORE STYLE
+    // --------------------------------------------------------
+
+    lv_style_init(&styles.coreStyle);
+
+    lv_style_set_bg_color(
+        &styles.coreStyle,
+        picoColor(0xFFFFFF)
+    );
+
+    lv_style_set_bg_opa(
+        &styles.coreStyle,
+        LV_OPA_COVER
+    );
+
+    lv_style_set_radius(
+        &styles.coreStyle,
+        LV_RADIUS_CIRCLE
+    );
+
+    lv_style_set_border_width(
+        &styles.coreStyle,
+        2
+    );
+
+    lv_style_set_border_color(
+        &styles.coreStyle,
+        picoColor(0x4A8DFF)
+    );
+
+    lv_style_set_shadow_width(
+        &styles.coreStyle,
+        12
+    );
+
+    lv_style_set_shadow_color(
+        &styles.coreStyle,
+        picoColor(0xCBD5E5)
+    );
+
+
+    picoStylesInitialized = true;
+}
+
+
+// ============================================================
+// 4. INITIALIZE DISPLAY OBJECTS
+// ============================================================
+
+void initializeDisplayObjects() {
+
+    if (displayInitialized) {
+        return;
+    }
+
+    initializeUIStyles();
+
+
+    // --------------------------------------------------------
+    // ACTIVE SCREEN
+    // --------------------------------------------------------
+
+    ui.root = lv_screen_active();
+
+    if (ui.root == nullptr) {
+
+        systemState.displayReady = false;
+
+        systemState.status = SystemStatus::DISPLAY_ERROR;
+
+        strncpy(
+            systemState.statusText,
+            "Display screen unavailable",
+            sizeof(systemState.statusText) - 1
         );
 
         return;
     }
 
-    bool configured =
-        WiFiManagerPico::setHotspotConfig(
-            configuredHotspotSSID.c_str(),
-            configuredHotspotPassword.c_str()
-        );
 
-    if (!configured) {
-        setLabelText(
-            hotspotStatusLabel,
-            "Hotspot configuration failed."
-        );
-        return;
-    }
+    // --------------------------------------------------------
+    // ROOT SCREEN STYLE
+    // --------------------------------------------------------
 
-    hotspotRunning =
-        WiFiManagerPico::startHotspot(
-            configuredHotspotSSID.c_str(),
-            configuredHotspotPassword.c_str()
-        );
-
-    setLabelText(
-        hotspotStatusLabel,
-        hotspotRunning
-            ? "Hotspot started."
-            : "Hotspot could not start."
-    );
-
-    updateWiFiStatus();
-}
-
-// ------------------------------------------------------------
-// Hotspot stop
-// ------------------------------------------------------------
-
-static void stopHotspot() {
-    WiFiManagerPico::stopHotspot();
-
-    hotspotRunning = false;
-
-    updateWiFiStatus();
-}
-
-// ------------------------------------------------------------
-// Repeater start
-// ------------------------------------------------------------
-
-static void startRepeater() {
-    if (upstreamSSIDInput == nullptr ||
-        upstreamPasswordInput == nullptr ||
-        repeaterPasswordInput == nullptr) {
-        return;
-    }
-
-    configuredUpstreamSSID =
-        lv_textarea_get_text(upstreamSSIDInput);
-
-    configuredUpstreamPassword =
-        lv_textarea_get_text(upstreamPasswordInput);
-
-    repeaterPassword =
-        lv_textarea_get_text(repeaterPasswordInput);
-
-    if (configuredUpstreamSSID.isEmpty()) {
-        setLabelText(
-            repeaterStatusLabel,
-            "Enter upstream Wi-Fi name."
-        );
-        return;
-    }
-
-    if (repeaterPassword.length() < 8) {
-        setLabelText(
-            repeaterStatusLabel,
-            "PICO password must be at least 8 characters."
-        );
-        return;
-    }
-
-    repeaterRunning =
-        WiFiManagerPico::startRepeater(
-            configuredUpstreamSSID.c_str(),
-            configuredUpstreamPassword.c_str(),
-            "PICO-REPEATER",
-            repeaterPassword.c_str()
-        );
-
-    setLabelText(
-        repeaterStatusLabel,
-        repeaterRunning
-            ? "Repeater start requested."
-            : "Repeater could not start."
-    );
-
-    updateWiFiStatus();
-}
-
-// ------------------------------------------------------------
-// Repeater stop
-// ------------------------------------------------------------
-
-static void stopRepeater() {
-    WiFiManagerPico::stopRepeater();
-
-    repeaterRunning = false;
-
-    updateWiFiStatus();
-}
-
-// ------------------------------------------------------------
-// Repeater callbacks
-// ------------------------------------------------------------
-
-static void repeaterStartEvent(lv_event_t *event) {
-    (void)event;
-    startRepeater();
-}
-
-static void repeaterStopEvent(lv_event_t *event) {
-    (void)event;
-    stopRepeater();
-}
-
-// ------------------------------------------------------------
-// Connected devices page
-// ------------------------------------------------------------
-
-static void showConnectedDevices() {
-    lv_obj_t *page =
-        makeScrollPage("Connected Devices");
-
-    if (page == nullptr) return;
-
-    lv_obj_t *card = makeCard(page);
-
-    makeLabel(
-        card,
-        "Wi-Fi Client Information",
-        20,
-        C_TEXT
-    );
-
-    clientCountLabel =
-        makeLabel(
-            card,
-            "Connected devices: 0",
-            14,
-            C_MUTED
-        );
-
-    connectedDevicesLabel =
-        makeLabel(
-            card,
-            "Device information",
-            14,
-            C_MUTED
-        );
-
-    clientListContainer = lv_obj_create(card);
-
-    lv_obj_set_width(
-        clientListContainer,
-        LV_PCT(100)
-    );
-
-    lv_obj_set_height(
-        clientListContainer,
-        LV_SIZE_CONTENT
+    lv_obj_set_style_bg_color(
+        ui.root,
+        picoColor(0xF4F7FC),
+        0
     );
 
     lv_obj_set_style_bg_opa(
-        clientListContainer,
+        ui.root,
+        LV_OPA_COVER,
+        0
+    );
+
+    lv_obj_clear_flag(
+        ui.root,
+        LV_OBJ_FLAG_SCROLLABLE
+    );
+
+
+    // --------------------------------------------------------
+    // BACKGROUND
+    // --------------------------------------------------------
+
+    ui.background = lv_obj_create(ui.root);
+
+    lv_obj_set_size(
+        ui.background,
+        PICO_SCREEN_WIDTH,
+        PICO_SCREEN_HEIGHT
+    );
+
+    lv_obj_set_pos(
+        ui.background,
+        0,
+        0
+    );
+
+    lv_obj_set_style_bg_color(
+        ui.background,
+        picoColor(0xF4F7FC),
+        0
+    );
+
+    lv_obj_set_style_bg_opa(
+        ui.background,
+        LV_OPA_COVER,
+        0
+    );
+
+    lv_obj_set_style_border_width(
+        ui.background,
+        0,
+        0
+    );
+
+    lv_obj_clear_flag(
+        ui.background,
+        LV_OBJ_FLAG_SCROLLABLE
+    );
+
+
+    // --------------------------------------------------------
+    // HEADER
+    // --------------------------------------------------------
+
+    ui.header = lv_obj_create(ui.root);
+
+    lv_obj_set_size(
+        ui.header,
+        PICO_SCREEN_WIDTH,
+        100
+    );
+
+    lv_obj_set_pos(
+        ui.header,
+        0,
+        0
+    );
+
+    lv_obj_add_style(
+        ui.header,
+        &styles.glass,
+        0
+    );
+
+    lv_obj_set_style_radius(
+        ui.header,
+        0,
+        0
+    );
+
+    lv_obj_set_style_pad_all(
+        ui.header,
+        6,
+        0
+    );
+
+    lv_obj_clear_flag(
+        ui.header,
+        LV_OBJ_FLAG_SCROLLABLE
+    );
+
+
+    // --------------------------------------------------------
+    // CLOCK LABEL
+    // --------------------------------------------------------
+
+    ui.clockLabel = lv_label_create(ui.header);
+
+    lv_label_set_text(
+        ui.clockLabel,
+        "00:00"
+    );
+
+    lv_obj_set_style_text_font(
+        ui.clockLabel,
+        &lv_font_montserrat_20,
+        0
+    );
+
+    lv_obj_set_style_text_color(
+        ui.clockLabel,
+        picoColor(0x202A44),
+        0
+    );
+
+    lv_obj_align(
+        ui.clockLabel,
+        LV_ALIGN_TOP_LEFT,
+        8,
+        5
+    );
+
+
+    // --------------------------------------------------------
+    // DATE LABEL
+    // --------------------------------------------------------
+
+    ui.dateLabel = lv_label_create(ui.header);
+
+    lv_label_set_text(
+        ui.dateLabel,
+        "Loading..."
+    );
+
+    lv_obj_set_style_text_font(
+        ui.dateLabel,
+        &lv_font_montserrat_14,
+        0
+    );
+
+    lv_obj_set_style_text_color(
+        ui.dateLabel,
+        picoColor(0x77839A),
+        0
+    );
+
+    lv_obj_align(
+        ui.dateLabel,
+        LV_ALIGN_TOP_LEFT,
+        8,
+        31
+    );
+
+
+    // --------------------------------------------------------
+    // GREETING LABEL
+    // --------------------------------------------------------
+
+    ui.greetingLabel = lv_label_create(ui.header);
+
+    lv_label_set_text(
+        ui.greetingLabel,
+        "Welcome to PICO"
+    );
+
+    lv_obj_set_width(
+        ui.greetingLabel,
+        190
+    );
+
+    lv_obj_set_style_text_font(
+        ui.greetingLabel,
+        &lv_font_montserrat_14,
+        0
+    );
+
+    lv_obj_set_style_text_color(
+        ui.greetingLabel,
+        picoColor(0x202A44),
+        0
+    );
+
+    lv_label_set_long_mode(
+        ui.greetingLabel,
+        LV_LABEL_LONG_DOT
+    );
+
+    lv_obj_align(
+        ui.greetingLabel,
+        LV_ALIGN_BOTTOM_LEFT,
+        8,
+        -8
+    );
+
+
+    // --------------------------------------------------------
+    // PICO CORE BUTTON
+    // --------------------------------------------------------
+
+    ui.coreButton = lv_button_create(ui.header);
+
+    lv_obj_set_size(
+        ui.coreButton,
+        58,
+        58
+    );
+
+    lv_obj_align(
+        ui.coreButton,
+        LV_ALIGN_RIGHT_MID,
+        -8,
+        0
+    );
+
+    lv_obj_add_style(
+        ui.coreButton,
+        &styles.coreStyle,
+        0
+    );
+
+    ui.coreLabel = lv_label_create(ui.coreButton);
+
+    lv_label_set_text(
+        ui.coreLabel,
+        "PICO"
+    );
+
+    lv_obj_set_style_text_font(
+        ui.coreLabel,
+        &lv_font_montserrat_14,
+        0
+    );
+
+    lv_obj_set_style_text_color(
+        ui.coreLabel,
+        picoColor(0x4A8DFF),
+        0
+    );
+
+    lv_obj_center(ui.coreLabel);
+
+
+    // --------------------------------------------------------
+    // CONTENT AREA
+    // --------------------------------------------------------
+
+    ui.content = lv_obj_create(ui.root);
+
+    lv_obj_set_size(
+        ui.content,
+        304,
+        292
+    );
+
+    lv_obj_set_pos(
+        ui.content,
+        8,
+        108
+    );
+
+    lv_obj_set_style_bg_opa(
+        ui.content,
         LV_OPA_TRANSP,
         0
     );
 
     lv_obj_set_style_border_width(
-        clientListContainer,
+        ui.content,
         0,
         0
     );
 
+    lv_obj_set_style_pad_all(
+        ui.content,
+        4,
+        0
+    );
+
+    lv_obj_set_style_pad_row(
+        ui.content,
+        8,
+        0
+    );
+
     lv_obj_set_flex_flow(
-        clientListContainer,
+        ui.content,
         LV_FLEX_FLOW_COLUMN
     );
 
-    makeButton(
-        page,
-        "Refresh Devices",
-        C_BLUE,
-        [](lv_event_t *event) {
-            (void)event;
-            updateConnectedDevices();
-        }
+    lv_obj_set_flex_align(
+        ui.content,
+        LV_FLEX_ALIGN_START,
+        LV_FLEX_ALIGN_CENTER,
+        LV_FLEX_ALIGN_START
     );
 
-    updateConnectedDevices();
+    lv_obj_set_scroll_dir(
+        ui.content,
+        LV_DIR_VER
+    );
+
+    lv_obj_set_scrollbar_mode(
+        ui.content,
+        LV_SCROLLBAR_MODE_AUTO
+    );
+
+
+    // --------------------------------------------------------
+    // STATUS LABEL
+    // --------------------------------------------------------
+
+    ui.statusLabel = lv_label_create(ui.root);
+
+    lv_label_set_text(
+        ui.statusLabel,
+        "PICO is starting..."
+    );
+
+    lv_obj_set_width(
+        ui.statusLabel,
+        304
+    );
+
+    lv_obj_set_style_text_font(
+        ui.statusLabel,
+        &lv_font_montserrat_14,
+        0
+    );
+
+    lv_obj_set_style_text_color(
+        ui.statusLabel,
+        picoColor(0x77839A),
+        0
+    );
+
+    lv_obj_align(
+        ui.statusLabel,
+        LV_ALIGN_BOTTOM_MID,
+        0,
+        -65
+    );
+
+
+    // --------------------------------------------------------
+    // FOOTER
+    // --------------------------------------------------------
+
+    ui.footer = lv_obj_create(ui.root);
+
+    lv_obj_set_size(
+        ui.footer,
+        PICO_SCREEN_WIDTH,
+        62
+    );
+
+    lv_obj_align(
+        ui.footer,
+        LV_ALIGN_BOTTOM_MID,
+        0,
+        0
+    );
+
+    lv_obj_add_style(
+        ui.footer,
+        &styles.glass,
+        0
+    );
+
+    lv_obj_set_style_radius(
+        ui.footer,
+        0,
+        0
+    );
+
+    lv_obj_set_style_pad_all(
+        ui.footer,
+        4,
+        0
+    );
+
+    lv_obj_clear_flag(
+        ui.footer,
+        LV_OBJ_FLAG_SCROLLABLE
+    );
+
+
+    // --------------------------------------------------------
+    // DIALOG REFERENCES
+    // --------------------------------------------------------
+
+    ui.dialog = nullptr;
+
+    ui.keyboard = nullptr;
+
+    ui.textarea = nullptr;
+
+
+    // --------------------------------------------------------
+    // NOTIFICATION CONTAINER
+    // --------------------------------------------------------
+
+    ui.notificationContainer = nullptr;
+
+
+    // --------------------------------------------------------
+    // INITIALIZATION COMPLETE
+    // --------------------------------------------------------
+
+    systemState.displayReady = true;
+
+    displayInitialized = true;
 }
 
-// ------------------------------------------------------------
-// Refresh devices
-// ------------------------------------------------------------
 
-static void updateConnectedDevices() {
-    if (clientListContainer == nullptr) return;
+// ============================================================
+// 5. INITIALIZE TOUCH INPUT
+// ============================================================
 
-    lv_obj_clean(clientListContainer);
+void initializeTouchInput() {
 
-    int count =
-        WiFiManagerPico::getClientCount();
-
-    if (clientCountLabel != nullptr) {
-        String text = "Connected devices: ";
-        text += String(count);
-
-        setLabelText(clientCountLabel, text);
+    if (touchInitialized) {
+        return;
     }
 
-    if (count <= 0) {
-        makeLabel(
-            clientListContainer,
-            "No connected devices.",
-            14,
-            C_MUTED
+    if (!systemState.displayReady) {
+
+        systemState.touchReady = false;
+
+        return;
+    }
+
+
+    // Configure touchscreen coordinate orientation.
+
+    touchDriver.setRotation(
+        0,
+        PICO_SCREEN_WIDTH,
+        PICO_SCREEN_HEIGHT
+    );
+
+
+    // Initialize touchscreen hardware.
+
+    if (touchDriver.begin()) {
+
+        systemState.touchReady = true;
+
+        touchInitialized = true;
+
+    } else {
+
+        systemState.touchReady = false;
+
+        strncpy(
+            systemState.statusText,
+            "Touchscreen initialization failed",
+            sizeof(systemState.statusText) - 1
+        );
+    }
+}
+
+
+// ============================================================
+// END OF PART 2
+// ============================================================
+// ============================================================
+// YEASIN AI POCKET - PICO
+// PART 3-A / 3
+// PAGE TITLE, ACCESS CONTROL AND CONTENT MANAGEMENT
+// ============================================================
+
+
+// ============================================================
+// 1. GET PAGE TITLE
+// ============================================================
+
+const char *getPageTitle(UIPage page) {
+
+    switch (page) {
+
+        case UIPage::HOME:
+            return "Home";
+
+        case UIPage::AI_ASSISTANT:
+            return "AI Assistant";
+
+        case UIPage::VOICE_CONTROL:
+            return "Voice Control";
+
+        case UIPage::WIFI:
+            return "Wi-Fi";
+
+        case UIPage::WIFI_SCAN:
+            return "Wi-Fi Scan";
+
+        case UIPage::WIFI_CONNECT:
+            return "Wi-Fi Connect";
+
+        case UIPage::WIFI_HOTSPOT:
+            return "Hotspot";
+
+        case UIPage::WIFI_REPEATER:
+            return "Wi-Fi Repeater";
+
+        case UIPage::WIFI_CLIENTS:
+            return "Connected Devices";
+
+        case UIPage::FILE_MANAGER:
+            return "My Files";
+
+        case UIPage::STORAGE_INFO:
+            return "Storage";
+
+        case UIPage::SETTINGS:
+            return "Settings";
+
+        case UIPage::DISPLAY_SETTINGS:
+            return "Display Settings";
+
+        case UIPage::SOUND_SETTINGS:
+            return "Sound Settings";
+
+        case UIPage::SYSTEM_SETTINGS:
+            return "System Settings";
+
+        case UIPage::CODE_STUDIO:
+            return "Code Studio";
+
+        case UIPage::CODE_EDITOR:
+            return "Code Editor";
+
+        case UIPage::CODE_PROJECTS:
+            return "Projects";
+
+        case UIPage::CODE_PASSWORD:
+            return "Code Password";
+
+        case UIPage::FIRMWARE_MANAGER:
+            return "Firmware Manager";
+
+        case UIPage::FIRMWARE_HISTORY:
+            return "Firmware History";
+
+        case UIPage::FIRMWARE_BACKUP:
+            return "Firmware Backup";
+
+        case UIPage::FIRMWARE_RESTORE:
+            return "Firmware Restore";
+
+        case UIPage::BROWSER:
+            return "Browser";
+
+        case UIPage::GOOGLE:
+            return "Google";
+
+        case UIPage::YOUTUBE:
+            return "YouTube";
+
+        case UIPage::MODELS_3D:
+            return "3D Models";
+
+        case UIPage::GAMES:
+            return "Games";
+
+        case UIPage::STUDY:
+            return "Study";
+
+        case UIPage::MEDIA_PLAYER:
+            return "Media Player";
+
+        case UIPage::GALLERY:
+            return "Gallery";
+
+        case UIPage::VIDEO_PLAYER:
+            return "Video Player";
+
+        case UIPage::MUSIC_PLAYER:
+            return "Music Player";
+
+        case UIPage::NOTES:
+            return "Notes";
+
+        case UIPage::CALCULATOR:
+            return "Calculator";
+
+        case UIPage::CLOCK:
+            return "Clock";
+
+        case UIPage::WEATHER:
+            return "Weather";
+
+        case UIPage::PHONE_LINK:
+            return "Phone Link";
+
+        case UIPage::ABOUT:
+            return "About PICO";
+
+        case UIPage::SYSTEM_STATUS:
+            return "System Status";
+
+        case UIPage::CONFIRMATION:
+            return "Confirmation";
+
+        case UIPage::NOTIFICATIONS:
+            return "Notifications";
+
+        default:
+            return "PICO";
+    }
+}
+
+
+// ============================================================
+// 2. CHECK OWNER / PUBLIC PAGE ACCESS
+// ============================================================
+
+bool checkModePageAccess(UIPage page) {
+
+    // Authenticated Owner Mode.
+
+    if (isOwnerMode()) {
+        return true;
+    }
+
+    // Public Mode permissions.
+
+    switch (page) {
+
+        case UIPage::HOME:
+        case UIPage::YOUTUBE:
+        case UIPage::GOOGLE:
+        case UIPage::FILE_MANAGER:
+
+            return true;
+
+        default:
+
+            return false;
+    }
+}
+
+
+// ============================================================
+// 3. CHECK PERMISSION LEVEL
+// ============================================================
+
+bool checkPermission(PermissionLevel permission) {
+
+    switch (permission) {
+
+        case PermissionLevel::PUBLIC:
+
+            return true;
+
+
+        case PermissionLevel::OWNER:
+
+            return isOwnerMode();
+
+
+        case PermissionLevel::CONFIRMATION_REQUIRED:
+
+            return isOwnerMode();
+
+
+        default:
+
+            return false;
+    }
+}
+
+
+// ============================================================
+// 4. CLEAR CONTENT AREA
+// ============================================================
+
+void clearContent() {
+
+    if (ui.content == nullptr) {
+        return;
+    }
+
+    lv_obj_clean(ui.content);
+
+    // Restore original content layout.
+
+    lv_obj_set_flex_flow(
+        ui.content,
+        LV_FLEX_FLOW_COLUMN
+    );
+
+    lv_obj_set_flex_align(
+        ui.content,
+        LV_FLEX_ALIGN_START,
+        LV_FLEX_ALIGN_CENTER,
+        LV_FLEX_ALIGN_START
+    );
+
+    lv_obj_set_style_pad_all(
+        ui.content,
+        4,
+        0
+    );
+
+    lv_obj_set_style_pad_row(
+        ui.content,
+        8,
+        0
+    );
+}
+
+
+// ============================================================
+// 5. UPDATE PAGE HEADER
+// ============================================================
+
+void updatePageHeader() {
+
+    if (ui.greetingLabel == nullptr) {
+        return;
+    }
+
+    if (systemState.currentPage == UIPage::HOME) {
+
+        updateDashboardGreeting();
+
+    } else {
+
+        lv_label_set_text(
+            ui.greetingLabel,
+            getPageTitle(systemState.currentPage)
+        );
+    }
+}
+
+
+// ============================================================
+// END OF PART 3-A
+// NEXT: PART 3-B
+// ============================================================
+
+// ============================================================
+// PART 3-B/3
+// NAVIGATION HISTORY & PAGE NAVIGATION
+// ============================================================
+
+void addNavigationHistory(UIPage page) {
+    // একই পেজ পরপর history-তে যোগ হবে না।
+    if (navigationState.count > 0) {
+        int lastIndex = navigationState.count - 1;
+
+        if (navigationState.history[lastIndex] == page) {
+            return;
+        }
+    }
+
+    // History পূর্ণ হলে পুরোনো entry সরিয়ে জায়গা তৈরি।
+    if (navigationState.count >= PICO_MAX_NAV_HISTORY) {
+        for (int i = 1; i < PICO_MAX_NAV_HISTORY; i++) {
+            navigationState.history[i - 1] =
+                navigationState.history[i];
+        }
+
+        navigationState.count = PICO_MAX_NAV_HISTORY - 1;
+    }
+
+    navigationState.history[navigationState.count] = page;
+    navigationState.count++;
+}
+
+void navigateTo(UIPage page) {
+    if (!systemState.displayReady) {
+        return;
+    }
+
+    // Public Mode-এ অনুমোদিত নয় এমন পেজ বন্ধ থাকবে।
+    if (!checkModePageAccess(page)) {
+        showNotification(
+            "Access denied",
+            "This page requires Owner Mode",
+            NOTIFICATION_WARNING
         );
         return;
     }
 
-    int displayCount =
-        count > MAX_CLIENTS
-            ? MAX_CLIENTS
-            : count;
+    // একই পেজে থাকলে Home refresh করা যাবে।
+    if (systemState.currentPage == page) {
+        if (page == UIPage::HOME) {
+            clearContent();
+            updatePageHeader();
+            createHomeScreen();
+        }
+        return;
+    }
 
-    for (int i = 0; i < displayCount; i++) {
-        WiFiManagerPico::ClientInfo info;
+    systemState.previousPage = systemState.currentPage;
 
-        if (!WiFiManagerPico::getClientInfo(i, info)) {
+    addNavigationHistory(systemState.currentPage);
+
+    systemState.currentPage = page;
+
+    clearContent();
+    updatePageHeader();
+
+    if (page == UIPage::HOME) {
+        createHomeScreen();
+        return;
+    }
+
+    // অন্যান্য পেজের প্রাথমিক placeholder।
+    // পরবর্তী অংশগুলোতে সংশ্লিষ্ট পেজের UI যুক্ত হবে।
+    lv_obj_t *pageContainer = lv_obj_create(ui.content);
+
+    lv_obj_set_width(pageContainer, LV_PCT(100));
+    lv_obj_set_height(pageContainer, LV_SIZE_CONTENT);
+
+    lv_obj_set_flex_flow(
+        pageContainer,
+        LV_FLEX_FLOW_COLUMN
+    );
+
+    lv_obj_set_flex_align(
+        pageContainer,
+        LV_FLEX_ALIGN_CENTER,
+        LV_FLEX_ALIGN_CENTER,
+        LV_FLEX_ALIGN_CENTER
+    );
+
+    lv_obj_set_style_bg_opa(
+        pageContainer,
+        LV_OPA_TRANSP,
+        0
+    );
+
+    lv_obj_set_style_border_width(
+        pageContainer,
+        0,
+        0
+    );
+
+    lv_obj_set_style_pad_all(
+        pageContainer,
+        12,
+        0
+    );
+
+    lv_obj_t *titleLabel = lv_label_create(pageContainer);
+
+    lv_label_set_text(
+        titleLabel,
+        getPageTitle(page)
+    );
+
+    lv_obj_add_style(
+        titleLabel,
+        &styles.heading,
+        0
+    );
+
+    lv_obj_set_width(titleLabel, LV_PCT(100));
+
+    lv_obj_set_style_text_align(
+        titleLabel,
+        LV_TEXT_ALIGN_CENTER,
+        0
+    );
+
+    lv_obj_t *messageLabel = lv_label_create(pageContainer);
+
+    lv_label_set_text(
+        messageLabel,
+        "This section is being prepared."
+    );
+
+    lv_obj_add_style(
+        messageLabel,
+        &styles.body,
+        0
+    );
+
+    lv_obj_set_width(messageLabel, LV_PCT(100));
+
+    lv_obj_set_style_text_align(
+        messageLabel,
+        LV_TEXT_ALIGN_CENTER,
+        0
+    );
+}
+
+void navigateHome() {
+    if (!systemState.displayReady) {
+        return;
+    }
+
+    if (systemState.currentPage == UIPage::HOME) {
+        clearContent();
+        updatePageHeader();
+        createHomeScreen();
+        return;
+    }
+
+    navigateTo(UIPage::HOME);
+}
+
+void navigateBack() {
+    if (!systemState.displayReady) {
+        return;
+    }
+
+    // History থেকে আগের অনুমোদিত পেজ খুঁজে বের করা।
+    while (navigationState.count > 0) {
+        UIPage targetPage =
+            navigationState.history[navigationState.count - 1];
+
+        navigationState.count--;
+
+        if (targetPage == systemState.currentPage) {
             continue;
         }
 
-        char mac[24];
-
-        snprintf(
-            mac,
-            sizeof(mac),
-            "%02X:%02X:%02X:%02X:%02X:%02X",
-            info.mac[0],
-            info.mac[1],
-            info.mac[2],
-            info.mac[3],
-            info.mac[4],
-            info.mac[5]
-        );
-
-        char text[96];
-
-        snprintf(
-            text,
-            sizeof(text),
-            "Device %d\nMAC: %s\nSignal: %d dBm",
-            i + 1,
-            mac,
-            info.rssi
-        );
-
-        lv_obj_t *deviceCard =
-            makeCard(clientListContainer);
-
-        if (deviceCard != nullptr) {
-            makeLabel(
-                deviceCard,
-                text,
-                14,
-                C_TEXT
-            );
+        if (!checkModePageAccess(targetPage)) {
+            continue;
         }
-    }
-}
-// ============================================================
-// PART 4/7 — STORAGE AND FILE MANAGER
-// ============================================================
 
-// ------------------------------------------------------------
-// Storage information refresh
-// ------------------------------------------------------------
+        systemState.previousPage = systemState.currentPage;
+        systemState.currentPage = targetPage;
 
-static void updateStorageInformation() {
-    if (storageStatusLabel == nullptr ||
-        storageCapacityLabel == nullptr ||
-        storageUsedLabel == nullptr ||
-        storageFreeLabel == nullptr) {
+        clearContent();
+        updatePageHeader();
+
+        if (targetPage == UIPage::HOME) {
+            createHomeScreen();
+            return;
+        }
+
+        // সংশ্লিষ্ট পেজের পূর্ণ UI পরবর্তী integration-এ যুক্ত হবে।
+        lv_obj_t *pageContainer = lv_obj_create(ui.content);
+
+        lv_obj_set_width(pageContainer, LV_PCT(100));
+        lv_obj_set_height(pageContainer, LV_SIZE_CONTENT);
+
+        lv_obj_set_flex_flow(
+            pageContainer,
+            LV_FLEX_FLOW_COLUMN
+        );
+
+        lv_obj_set_flex_align(
+            pageContainer,
+            LV_FLEX_ALIGN_CENTER,
+            LV_FLEX_ALIGN_CENTER,
+            LV_FLEX_ALIGN_CENTER
+        );
+
+        lv_obj_set_style_bg_opa(
+            pageContainer,
+            LV_OPA_TRANSP,
+            0
+        );
+
+        lv_obj_set_style_border_width(
+            pageContainer,
+            0,
+            0
+        );
+
+        lv_obj_set_style_pad_all(
+            pageContainer,
+            12,
+            0
+        );
+
+        lv_obj_t *titleLabel = lv_label_create(pageContainer);
+
+        lv_label_set_text(
+            titleLabel,
+            getPageTitle(targetPage)
+        );
+
+        lv_obj_add_style(
+            titleLabel,
+            &styles.heading,
+            0
+        );
+
+        lv_obj_set_width(titleLabel, LV_PCT(100));
+
+        lv_obj_set_style_text_align(
+            titleLabel,
+            LV_TEXT_ALIGN_CENTER,
+            0
+        );
+
         return;
     }
 
-    PicoStorage::StorageInfo info;
+    // History-তে আর কোনো পেজ না থাকলে Home-এ ফিরে যাবে।
+    if (systemState.currentPage != UIPage::HOME) {
+        navigateHome();
+    }
+}
+
+// ============================================================
+// END OF PART 3-B/3
+// NEXT: PART 3-C/3
+// ============================================================
+
+// ============================================================
+// PART 3-C/3
+// SYSTEM STATUS, READINESS & BANGLADESH CLOCK
+// ============================================================
+
+// Bangladesh timezone: UTC +06:00
+static const char *PICO_TIMEZONE = "Asia/Dhaka";
+
+// NTP servers
+static const char *PICO_NTP_SERVER_1 = "pool.ntp.org";
+static const char *PICO_NTP_SERVER_2 = "time.google.com";
+static const char *PICO_NTP_SERVER_3 = "time.cloudflare.com";
+
+// NTP configuration state
+static bool picoNtpConfigured = false;
+
+// Last successful time synchronization
+static bool picoTimeAvailable = false;
+
+
+// ------------------------------------------------------------
+// SYSTEM READINESS
+// ------------------------------------------------------------
+
+void checkSystemReadiness() {
+    if (!displayInitialized || !systemState.displayReady) {
+        systemState.status = SystemStatus::DISPLAY_ERROR;
+        return;
+    }
+
+    systemState.storageReady = PicoStorage::isReady();
+
+    if (!systemState.storageReady) {
+        systemState.status = SystemStatus::STORAGE_ERROR;
+        return;
+    }
+
+    // Wi-Fi is optional for basic system operation.
+    systemState.status = SystemStatus::READY;
+}
+
+
+// ------------------------------------------------------------
+// SYSTEM STATUS UPDATE
+// ------------------------------------------------------------
+
+void updateSystemState() {
+    checkSystemReadiness();
+
+    switch (systemState.status) {
+        case SystemStatus::INITIALIZING:
+            systemState.statusText = "Initializing";
+            break;
+
+        case SystemStatus::READY:
+            systemState.statusText = "System Ready";
+            break;
+
+        case SystemStatus::WARNING:
+            systemState.statusText = "System Warning";
+            break;
+
+        case SystemStatus::ERROR:
+            systemState.statusText = "System Error";
+            break;
+
+        case SystemStatus::STORAGE_ERROR:
+            systemState.statusText = "Storage Not Ready";
+            break;
+
+        case SystemStatus::WIFI_ERROR:
+            systemState.statusText = "WiFi Error";
+            break;
+
+        case SystemStatus::DISPLAY_ERROR:
+            systemState.statusText = "Display Error";
+            break;
+
+        default:
+            systemState.statusText = "Unknown Status";
+            break;
+    }
+
+    if (ui.statusLabel != nullptr) {
+        lv_label_set_text(
+            ui.statusLabel,
+            systemState.statusText.c_str()
+        );
+    }
+}
+
+
+// ------------------------------------------------------------
+// CONFIGURE NTP TIME
+// ------------------------------------------------------------
+
+void configurePicoTime() {
+    if (WiFi.status() != WL_CONNECTED) {
+        return;
+    }
+
+    if (picoNtpConfigured) {
+        return;
+    }
+
+    configTzTime(
+        PICO_TIMEZONE,
+        PICO_NTP_SERVER_1,
+        PICO_NTP_SERVER_2,
+        PICO_NTP_SERVER_3
+    );
+
+    picoNtpConfigured = true;
+}
+
+
+// ------------------------------------------------------------
+// UPDATE LOCAL TIME AND DATE
+// ------------------------------------------------------------
+
+void updateClock() {
+    // Configure NTP when Wi-Fi becomes connected.
+    if (WiFi.status() == WL_CONNECTED) {
+        configurePicoTime();
+    } else {
+        picoNtpConfigured = false;
+    }
+
+    struct tm timeInfo;
+
+    // Do not block the UI while waiting for NTP.
+    if (getLocalTime(&timeInfo, 10)) {
+
+        char timeBuffer[16];
+        char dateBuffer[32];
+
+        // 12-hour clock with AM/PM
+        strftime(
+            timeBuffer,
+            sizeof(timeBuffer),
+            "%I:%M %p",
+            &timeInfo
+        );
+
+        // Bangladesh local date
+        strftime(
+            dateBuffer,
+            sizeof(dateBuffer),
+            "%d %B %Y",
+            &timeInfo
+        );
+
+        systemState.clockText = timeBuffer;
+        systemState.dateText = dateBuffer;
+
+        picoTimeAvailable = true;
+
+    } else if (!picoTimeAvailable) {
+
+        systemState.clockText = "--:--";
+        systemState.dateText = "Syncing time...";
+    }
+
+    // Update display labels.
+    if (ui.clockLabel != nullptr) {
+        lv_label_set_text(
+            ui.clockLabel,
+            systemState.clockText.c_str()
+        );
+    }
+
+    if (ui.dateLabel != nullptr) {
+        lv_label_set_text(
+            ui.dateLabel,
+            systemState.dateText.c_str()
+        );
+    }
+}
+
+
+// ------------------------------------------------------------
+// COMPLETE STATUS UPDATE
+// ------------------------------------------------------------
+
+void updateSystemStatus() {
+    updateSystemState();
+    updateClock();
+}
+
+
+// ============================================================
+// END OF PART 3-C/3
+// END OF PART 3
+// ============================================================
+
+// ============================================================
+// PART 4/10
+// FILE MANAGER, STORAGE & FILE OPERATIONS UI
+// ============================================================
+
+// ------------------------------------------------------------
+// STORAGE INFORMATION PAGE
+// ------------------------------------------------------------
+
+void showStoragePage() {
+    if (ui.content == nullptr) {
+        return;
+    }
+
+    clearContent();
+
+    lv_obj_t *container = lv_obj_create(ui.content);
+
+    lv_obj_set_width(container, LV_PCT(100));
+    lv_obj_set_height(container, LV_SIZE_CONTENT);
+
+    lv_obj_set_flex_flow(
+        container,
+        LV_FLEX_FLOW_COLUMN
+    );
+
+    lv_obj_set_style_pad_all(container, 12, 0);
+    lv_obj_set_style_pad_gap(container, 12, 0);
+    lv_obj_set_style_bg_opa(container, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(container, 0, 0);
+
+    lv_obj_t *title = lv_label_create(container);
+    lv_label_set_text(title, "Storage Information");
+    lv_obj_add_style(title, &styles.heading, 0);
+
+    PicoStorage::StorageInfo info = {};
 
     if (!PicoStorage::getStorageInfo(info) || !info.ready) {
-        setLabelText(
-            storageStatusLabel,
+        lv_obj_t *errorLabel = lv_label_create(container);
+
+        lv_label_set_text(
+            errorLabel,
             "SD Card is not ready."
         );
 
-        setLabelText(
-            storageCapacityLabel,
-            "Total: Unavailable"
-        );
-
-        setLabelText(
-            storageUsedLabel,
-            "Used: Unavailable"
-        );
-
-        setLabelText(
-            storageFreeLabel,
-            "Free: Unavailable"
+        lv_obj_add_style(
+            errorLabel,
+            &styles.body,
+            0
         );
 
         return;
     }
 
-    auto formatStorageSize = [](uint64_t bytes) -> String {
-        const double KB = 1024.0;
-        const double MB = 1024.0 * 1024.0;
-        const double GB = 1024.0 * 1024.0 * 1024.0;
+    char totalBuffer[64];
+    char usedBuffer[64];
+    char freeBuffer[64];
 
-        if (bytes >= GB) {
-            return String(
-                (double)bytes / GB,
-                2
-            ) + " GB";
+    auto formatStorageSize = [](uint64_t bytes, char *buffer, size_t length) {
+        const double kb = 1024.0;
+        const double mb = kb * 1024.0;
+        const double gb = mb * 1024.0;
+
+        if (bytes >= (uint64_t)gb) {
+            snprintf(
+                buffer,
+                length,
+                "%.2f GB",
+                (double)bytes / gb
+            );
+        } else if (bytes >= (uint64_t)mb) {
+            snprintf(
+                buffer,
+                length,
+                "%.2f MB",
+                (double)bytes / mb
+            );
+        } else if (bytes >= (uint64_t)kb) {
+            snprintf(
+                buffer,
+                length,
+                "%.2f KB",
+                (double)bytes / kb
+            );
+        } else {
+            snprintf(
+                buffer,
+                length,
+                "%llu Bytes",
+                (unsigned long long)bytes
+            );
         }
-
-        if (bytes >= MB) {
-            return String(
-                (double)bytes / MB,
-                2
-            ) + " MB";
-        }
-
-        if (bytes >= KB) {
-            return String(
-                (double)bytes / KB,
-                2
-            ) + " KB";
-        }
-
-        return String((unsigned long)bytes) + " Bytes";
     };
 
-    setLabelText(
-        storageStatusLabel,
-        "SD Card Ready"
+    formatStorageSize(
+        info.totalBytes,
+        totalBuffer,
+        sizeof(totalBuffer)
     );
 
-    setLabelText(
-        storageCapacityLabel,
-        "Total: " + formatStorageSize(info.totalBytes)
+    formatStorageSize(
+        info.usedBytes,
+        usedBuffer,
+        sizeof(usedBuffer)
     );
 
-    setLabelText(
-        storageUsedLabel,
-        "Used: " + formatStorageSize(info.usedBytes)
+    formatStorageSize(
+        info.freeBytes,
+        freeBuffer,
+        sizeof(freeBuffer)
     );
 
-    setLabelText(
-        storageFreeLabel,
-        "Free: " + formatStorageSize(info.freeBytes)
-    );
-}
+    auto createStorageRow = [&](const char *labelText,
+                                const char *valueText) {
+        lv_obj_t *row = lv_obj_create(container);
 
-// ------------------------------------------------------------
-// Storage refresh callback
-// ------------------------------------------------------------
+        lv_obj_set_width(row, LV_PCT(100));
+        lv_obj_set_height(row, LV_SIZE_CONTENT);
 
-static void storageRefreshEvent(lv_event_t *event) {
-    (void)event;
-
-    PicoStorage::update();
-
-    updateStorageInformation();
-}
-
-// ------------------------------------------------------------
-// Open File Manager callback
-// ------------------------------------------------------------
-
-static void openFileManagerEvent(lv_event_t *event) {
-    (void)event;
-
-    navigateTo(PicoUI::Page::FILE_MANAGER);
-}
-
-// ------------------------------------------------------------
-// Storage page
-// ------------------------------------------------------------
-
-static void showStorage() {
-    lv_obj_t *page = makeScrollPage("Storage");
-
-    if (page == nullptr) return;
-
-    lv_obj_t *statusCard = makeCard(page);
-
-    makeLabel(
-        statusCard,
-        "SD Card Status",
-        20,
-        C_TEXT
-    );
-
-    storageStatusLabel =
-        makeLabel(
-            statusCard,
-            "Checking SD Card...",
-            14,
-            C_MUTED
+        lv_obj_set_flex_flow(
+            row,
+            LV_FLEX_FLOW_ROW
         );
 
-    lv_obj_t *capacityCard = makeCard(page);
-
-    makeLabel(
-        capacityCard,
-        "Storage Information",
-        20,
-        C_TEXT
-    );
-
-    storageCapacityLabel =
-        makeLabel(
-            capacityCard,
-            "Total: Checking...",
-            14,
-            C_TEXT
+        lv_obj_set_flex_align(
+            row,
+            LV_FLEX_ALIGN_SPACE_BETWEEN,
+            LV_FLEX_ALIGN_CENTER,
+            LV_FLEX_ALIGN_CENTER
         );
 
-    storageUsedLabel =
-        makeLabel(
-            capacityCard,
-            "Used: Checking...",
-            14,
-            C_TEXT
+        lv_obj_set_style_pad_all(row, 10, 0);
+        lv_obj_set_style_bg_color(
+            row,
+            picoColor(0xFFFFFF),
+            0
         );
 
-    storageFreeLabel =
-        makeLabel(
-            capacityCard,
-            "Free: Checking...",
-            14,
-            C_TEXT
+        lv_obj_set_style_bg_opa(
+            row,
+            LV_OPA_COVER,
+            0
         );
 
-    makeButton(
-        capacityCard,
-        "Refresh Storage",
-        C_BLUE,
-        storageRefreshEvent
-    );
+        lv_obj_set_style_border_width(row, 1, 0);
+        lv_obj_set_style_border_color(
+            row,
+            picoColor(0xE4EAF4),
+            0
+        );
 
-    lv_obj_t *managerCard = makeCard(page);
+        lv_obj_set_style_radius(row, 10, 0);
 
-    makeLabel(
-        managerCard,
-        "File Management",
-        20,
-        C_TEXT
-    );
+        lv_obj_t *label = lv_label_create(row);
+        lv_label_set_text(label, labelText);
+        lv_obj_add_style(label, &styles.body, 0);
 
-    makeLabel(
-        managerCard,
-        "Browse folders, view files, create folders, rename, copy, move and delete supported files.",
-        13,
-        C_MUTED
-    );
+        lv_obj_t *value = lv_label_create(row);
+        lv_label_set_text(value, valueText);
+        lv_obj_add_style(value, &styles.heading, 0);
+    };
 
-    makeButton(
-        managerCard,
-        "Open File Manager",
-        C_GREEN,
-        openFileManagerEvent
-    );
+    createStorageRow("Total Storage", totalBuffer);
+    createStorageRow("Used Storage", usedBuffer);
+    createStorageRow("Free Storage", freeBuffer);
 
-    makeButton(
-        page,
-        "Back to Settings",
-        C_PURPLE,
-        [](lv_event_t *event) {
-            (void)event;
-            navigateTo(PicoUI::Page::SETTINGS);
+    // Storage usage percentage
+    lv_obj_t *usageLabel = lv_label_create(container);
+
+    uint64_t percentage = 0;
+
+    if (info.totalBytes > 0) {
+        percentage =
+            (info.usedBytes * 100ULL) / info.totalBytes;
+
+        if (percentage > 100) {
+            percentage = 100;
         }
+    }
+
+    char usageText[48];
+
+    snprintf(
+        usageText,
+        sizeof(usageText),
+        "Storage Used: %llu%%",
+        (unsigned long long)percentage
     );
 
-    updateStorageInformation();
+    lv_label_set_text(usageLabel, usageText);
+    lv_obj_add_style(usageLabel, &styles.body, 0);
+
+    lv_obj_t *bar = lv_bar_create(container);
+
+    lv_obj_set_width(bar, LV_PCT(100));
+    lv_obj_set_height(bar, 12);
+
+    lv_bar_set_range(bar, 0, 100);
+    lv_bar_set_value(bar, (int)percentage, LV_ANIM_OFF);
+
+    lv_obj_set_style_radius(bar, 6, 0);
+    lv_obj_set_style_radius(bar, 6, LV_PART_INDICATOR);
+
+    lv_obj_set_style_bg_color(
+        bar,
+        picoColor(0xE4EAF4),
+        LV_PART_MAIN
+    );
+
+    lv_obj_set_style_bg_color(
+        bar,
+        picoColor(0x4A8DFF),
+        LV_PART_INDICATOR
+    );
 }
 
+
 // ------------------------------------------------------------
-// File Manager page
+// FILE MANAGER PAGE
 // ------------------------------------------------------------
 
-static void showFileManager() {
-    lv_obj_t *page = makeScrollPage("My Files");
+void showFileManagerPage() {
+    if (ui.content == nullptr) {
+        return;
+    }
 
-    if (page == nullptr) return;
+    clearContent();
 
     if (!PicoStorage::isReady()) {
-        makeLabel(
-            page,
-            "SD Card is not ready. Check the SD Card and restart PICO.",
-            15,
-            C_RED
+        lv_obj_t *message = lv_label_create(ui.content);
+
+        lv_label_set_text(
+            message,
+            "SD Card is not available."
         );
 
-        makeButton(
-            page,
-            "Refresh Storage",
-            C_BLUE,
-            storageRefreshEvent
+        lv_obj_add_style(
+            message,
+            &styles.body,
+            0
         );
 
         return;
     }
 
-    // Main File Manager interface
-    PicoFileManager::show(page);
+    // Existing File Manager module renders its UI here.
+    PicoFileManager::show(ui.content);
 }
+
+
+// ------------------------------------------------------------
+// FILE MANAGER REFRESH
+// ------------------------------------------------------------
+
+void refreshFileManager() {
+    if (systemState.currentPage != UIPage::FILE_MANAGER) {
+        return;
+    }
+
+    showFileManagerPage();
+}
+
+
+// ------------------------------------------------------------
+// STORAGE PAGE REFRESH
+// ------------------------------------------------------------
+
+void refreshStoragePage() {
+    if (systemState.currentPage != UIPage::STORAGE_INFO) {
+        return;
+    }
+
+    showStoragePage();
+}
+
+
 // ============================================================
-// PART 5/7 — DISPLAY, SOUND AND SYSTEM SETTINGS
+// END OF PART 4/10
+// ============================================================
+
+// ============================================================
+// PART 5/10
+// SETTINGS, DISPLAY & SOUND CONTROLS
 // ============================================================
 
 // ------------------------------------------------------------
-// Settings state
+// SETTINGS UI REFERENCES
 // ------------------------------------------------------------
 
-static int picoBrightness = 100;
-static int picoVolume = 70;
+static lv_obj_t *picoBrightnessValueLabel = nullptr;
+static lv_obj_t *picoVolumeValueLabel = nullptr;
 
-static bool picoMute = false;
-static bool picoAutoBrightness = false;
-static bool picoScreenTimeoutEnabled = true;
-
-static lv_obj_t *brightnessValueLabel = nullptr;
-static lv_obj_t *volumeValueLabel = nullptr;
-static lv_obj_t *soundStatusLabel = nullptr;
-static lv_obj_t *displayStatusLabel = nullptr;
-static lv_obj_t *systemStatusLabel = nullptr;
 
 // ------------------------------------------------------------
-// Apply display brightness
+// SETTINGS CONTAINER
 // ------------------------------------------------------------
 
-static void applyBrightness(int brightness) {
-    picoBrightness = constrain(brightness, 5, 100);
+static lv_obj_t *createSettingsContainer(
+    const char *titleText
+) {
+    if (ui.content == nullptr) {
+        return nullptr;
+    }
 
-    // ESP32 Arduino Core 3.x analogWrite support.
-    // Actual brightness depends on the board's backlight circuit.
-    int pwmValue = map(picoBrightness, 0, 100, 0, 255);
+    clearContent();
 
-    analogWrite(
-        PicoBoard::PIN_BACKLIGHT,
-        pwmValue
+    lv_obj_t *container = lv_obj_create(ui.content);
+
+    lv_obj_set_width(container, LV_PCT(100));
+    lv_obj_set_height(container, LV_SIZE_CONTENT);
+
+    lv_obj_set_flex_flow(
+        container,
+        LV_FLEX_FLOW_COLUMN
     );
 
-    if (brightnessValueLabel != nullptr) {
-        String text = String(picoBrightness);
-        text += "%";
+    lv_obj_set_flex_align(
+        container,
+        LV_FLEX_ALIGN_START,
+        LV_FLEX_ALIGN_CENTER,
+        LV_FLEX_ALIGN_CENTER
+    );
 
-        setLabelText(
-            brightnessValueLabel,
-            text
-        );
+    lv_obj_set_style_pad_all(container, 12, 0);
+    lv_obj_set_style_pad_gap(container, 14, 0);
+    lv_obj_set_style_bg_opa(container, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(container, 0, 0);
+
+    lv_obj_t *title = lv_label_create(container);
+
+    lv_label_set_text(title, titleText);
+    lv_obj_add_style(title, &styles.heading, 0);
+
+    return container;
+}
+
+
+// ------------------------------------------------------------
+// SETTINGS BUTTON
+// ------------------------------------------------------------
+
+static void settingsButtonEvent(lv_event_t *event) {
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
+
+    UIPage *targetPage =
+        static_cast<UIPage *>(lv_event_get_user_data(event));
+
+    if (targetPage != nullptr) {
+        navigateTo(*targetPage);
     }
 }
 
+static void createSettingsButton(
+    lv_obj_t *parent,
+    const char *buttonText,
+    UIPage targetPage
+) {
+    if (parent == nullptr) {
+        return;
+    }
+
+    lv_obj_t *button = lv_button_create(parent);
+
+    lv_obj_set_width(button, LV_PCT(100));
+    lv_obj_set_height(button, 48);
+
+    lv_obj_add_style(
+        button,
+        &styles.secondaryButton,
+        0
+    );
+
+    lv_obj_t *label = lv_label_create(button);
+
+    lv_label_set_text(label, buttonText);
+    lv_obj_center(label);
+
+    static UIPage pageTargets[3];
+    static uint8_t pageTargetCount = 0;
+
+    // Keep callback data valid for the lifetime of the UI.
+    if (pageTargetCount < 3) {
+        pageTargets[pageTargetCount] = targetPage;
+
+        lv_obj_add_event_cb(
+            button,
+            settingsButtonEvent,
+            LV_EVENT_CLICKED,
+            &pageTargets[pageTargetCount]
+        );
+
+        pageTargetCount++;
+    }
+}
+
+
 // ------------------------------------------------------------
-// Brightness slider callback
+// MAIN SETTINGS PAGE
+// ------------------------------------------------------------
+
+void showSettingsPage() {
+    lv_obj_t *container =
+        createSettingsContainer("Settings");
+
+    if (container == nullptr) {
+        return;
+    }
+
+    createSettingsButton(
+        container,
+        "Display Settings",
+        UIPage::DISPLAY_SETTINGS
+    );
+
+    createSettingsButton(
+        container,
+        "Sound Settings",
+        UIPage::SOUND_SETTINGS
+    );
+
+    createSettingsButton(
+        container,
+        "System Settings",
+        UIPage::SYSTEM_SETTINGS
+    );
+}
+
+
+// ------------------------------------------------------------
+// BRIGHTNESS SLIDER CALLBACK
 // ------------------------------------------------------------
 
 static void brightnessSliderEvent(lv_event_t *event) {
-    lv_obj_t *slider = lv_event_get_target(event);
+    if (lv_event_get_code(event) != LV_EVENT_VALUE_CHANGED) {
+        return;
+    }
+
+    lv_obj_t *slider =
+        static_cast<lv_obj_t *>(lv_event_get_target(event));
 
     int value = lv_slider_get_value(slider);
 
-    applyBrightness(value);
-}
+    if (value < 0) value = 0;
+    if (value > 100) value = 100;
 
-// ------------------------------------------------------------
-// Brightness preset callbacks
-// ------------------------------------------------------------
+    systemState.brightness = (uint8_t)value;
 
-static void brightnessLowEvent(lv_event_t *event) {
-    (void)event;
+    if (picoBrightnessValueLabel != nullptr) {
+        char textBuffer[16];
 
-    applyBrightness(30);
-}
-
-static void brightnessMediumEvent(lv_event_t *event) {
-    (void)event;
-
-    applyBrightness(60);
-}
-
-static void brightnessHighEvent(lv_event_t *event) {
-    (void)event;
-
-    applyBrightness(100);
-}
-
-// ------------------------------------------------------------
-// Display settings page
-// ------------------------------------------------------------
-
-static void showDisplaySettings() {
-    lv_obj_t *page = makeScrollPage("Display Settings");
-
-    if (page == nullptr) return;
-
-    lv_obj_t *brightnessCard = makeCard(page);
-
-    makeLabel(
-        brightnessCard,
-        "Screen Brightness",
-        20,
-        C_TEXT
-    );
-
-    brightnessValueLabel =
-        makeLabel(
-            brightnessCard,
-            String(picoBrightness).c_str(),
-            16,
-            C_BLUE
+        snprintf(
+            textBuffer,
+            sizeof(textBuffer),
+            "%d%%",
+            value
         );
 
-    lv_obj_t *brightnessSlider =
-        lv_slider_create(brightnessCard);
+        lv_label_set_text(
+            picoBrightnessValueLabel,
+            textBuffer
+        );
+    }
 
-    lv_obj_set_width(
-        brightnessSlider,
-        LV_PCT(100)
+    // Physical display brightness control will be connected
+    // to the exact board display driver in hardware integration.
+}
+
+
+// ------------------------------------------------------------
+// DISPLAY SETTINGS PAGE
+// ------------------------------------------------------------
+
+void showDisplaySettingsPage() {
+    lv_obj_t *container =
+        createSettingsContainer("Display Settings");
+
+    if (container == nullptr) {
+        return;
+    }
+
+    lv_obj_t *brightnessTitle = lv_label_create(container);
+
+    lv_label_set_text(
+        brightnessTitle,
+        "Screen Brightness"
     );
 
-    lv_slider_set_range(
-        brightnessSlider,
-        5,
-        100
+    lv_obj_add_style(
+        brightnessTitle,
+        &styles.body,
+        0
     );
+
+    char brightnessText[16];
+
+    snprintf(
+        brightnessText,
+        sizeof(brightnessText),
+        "%u%%",
+        (unsigned int)systemState.brightness
+    );
+
+    picoBrightnessValueLabel = lv_label_create(container);
+
+    lv_label_set_text(
+        picoBrightnessValueLabel,
+        brightnessText
+    );
+
+    lv_obj_add_style(
+        picoBrightnessValueLabel,
+        &styles.heading,
+        0
+    );
+
+    lv_obj_t *slider = lv_slider_create(container);
+
+    lv_obj_set_width(slider, LV_PCT(100));
+    lv_obj_set_height(slider, 16);
+
+    lv_slider_set_range(slider, 0, 100);
 
     lv_slider_set_value(
-        brightnessSlider,
-        picoBrightness,
+        slider,
+        systemState.brightness,
         LV_ANIM_OFF
     );
 
     lv_obj_add_event_cb(
-        brightnessSlider,
+        slider,
         brightnessSliderEvent,
         LV_EVENT_VALUE_CHANGED,
         nullptr
     );
 
-    makeButton(
-        brightnessCard,
-        "Low Brightness",
-        C_BLUE,
-        brightnessLowEvent
+    lv_obj_t *minimumLabel = lv_label_create(container);
+
+    lv_label_set_text(
+        minimumLabel,
+        "0%                         100%"
     );
 
-    makeButton(
-        brightnessCard,
-        "Medium Brightness",
-        C_PURPLE,
-        brightnessMediumEvent
+    lv_obj_add_style(
+        minimumLabel,
+        &styles.secondaryText,
+        0
     );
-
-    makeButton(
-        brightnessCard,
-        "Maximum Brightness",
-        C_GREEN,
-        brightnessHighEvent
-    );
-
-    lv_obj_t *optionsCard = makeCard(page);
-
-    makeLabel(
-        optionsCard,
-        "Display Options",
-        20,
-        C_TEXT
-    );
-
-    makeSwitch(
-        optionsCard,
-        "Auto Brightness (UI only)",
-        picoAutoBrightness,
-        [](lv_event_t *event) {
-            lv_obj_t *toggle = lv_event_get_target(event);
-
-            picoAutoBrightness =
-                lv_obj_has_state(
-                    toggle,
-                    LV_STATE_CHECKED
-                );
-        }
-    );
-
-    makeSwitch(
-        optionsCard,
-        "Screen Timeout Option",
-        picoScreenTimeoutEnabled,
-        [](lv_event_t *event) {
-            lv_obj_t *toggle = lv_event_get_target(event);
-
-            picoScreenTimeoutEnabled =
-                lv_obj_has_state(
-                    toggle,
-                    LV_STATE_CHECKED
-                );
-        }
-    );
-
-    displayStatusLabel =
-        makeLabel(
-            page,
-            "Brightness control ready.",
-            13,
-            C_MUTED
-        );
-
-    makeButton(
-        page,
-        "Back to Settings",
-        C_PURPLE,
-        [](lv_event_t *event) {
-            (void)event;
-            navigateTo(PicoUI::Page::SETTINGS);
-        }
-    );
-
-    applyBrightness(picoBrightness);
 }
 
-// ------------------------------------------------------------
-// Volume state
-// ------------------------------------------------------------
-
-static void applyVolume(int volume) {
-    picoVolume = constrain(volume, 0, 100);
-
-    if (volumeValueLabel != nullptr) {
-        String text = String(picoVolume);
-        text += "%";
-
-        setLabelText(
-            volumeValueLabel,
-            text
-        );
-    }
-
-    if (soundStatusLabel != nullptr) {
-        if (picoMute) {
-            setLabelText(
-                soundStatusLabel,
-                "Muted. Audio hardware is required for sound output."
-            );
-        } else {
-            setLabelText(
-                soundStatusLabel,
-                "Volume setting updated. Audio output requires compatible hardware."
-            );
-        }
-    }
-}
 
 // ------------------------------------------------------------
-// Volume slider callback
+// VOLUME SLIDER CALLBACK
 // ------------------------------------------------------------
 
 static void volumeSliderEvent(lv_event_t *event) {
-    lv_obj_t *slider = lv_event_get_target(event);
+    if (lv_event_get_code(event) != LV_EVENT_VALUE_CHANGED) {
+        return;
+    }
 
-    applyVolume(
-        lv_slider_get_value(slider)
-    );
-}
+    lv_obj_t *slider =
+        static_cast<lv_obj_t *>(lv_event_get_target(event));
 
-// ------------------------------------------------------------
-// Mute callback
-// ------------------------------------------------------------
+    int value = lv_slider_get_value(slider);
 
-static void muteToggleEvent(lv_event_t *event) {
-    lv_obj_t *toggle = lv_event_get_target(event);
+    if (value < 0) value = 0;
+    if (value > 100) value = 100;
 
-    picoMute = lv_obj_has_state(
-        toggle,
-        LV_STATE_CHECKED
-    );
+    systemState.volume = (uint8_t)value;
 
-    applyVolume(picoVolume);
-}
+    if (picoVolumeValueLabel != nullptr) {
+        char textBuffer[16];
 
-// ------------------------------------------------------------
-// Sound settings page
-// ------------------------------------------------------------
-
-static void showSound() {
-    lv_obj_t *page = makeScrollPage("Sound Settings");
-
-    if (page == nullptr) return;
-
-    lv_obj_t *volumeCard = makeCard(page);
-
-    makeLabel(
-        volumeCard,
-        "Volume Control",
-        20,
-        C_TEXT
-    );
-
-    volumeValueLabel =
-        makeLabel(
-            volumeCard,
-            String(picoVolume).c_str(),
-            16,
-            C_BLUE
+        snprintf(
+            textBuffer,
+            sizeof(textBuffer),
+            "%d%%",
+            value
         );
 
-    lv_obj_t *volumeSlider =
-        lv_slider_create(volumeCard);
+        lv_label_set_text(
+            picoVolumeValueLabel,
+            textBuffer
+        );
+    }
 
-    lv_obj_set_width(
-        volumeSlider,
-        LV_PCT(100)
+    // Physical speaker volume control will be connected
+    // when the compatible audio driver is integrated.
+}
+
+
+// ------------------------------------------------------------
+// SOUND SETTINGS PAGE
+// ------------------------------------------------------------
+
+void showSoundSettingsPage() {
+    lv_obj_t *container =
+        createSettingsContainer("Sound Settings");
+
+    if (container == nullptr) {
+        return;
+    }
+
+    lv_obj_t *volumeTitle = lv_label_create(container);
+
+    lv_label_set_text(
+        volumeTitle,
+        "Speaker Volume"
     );
 
-    lv_slider_set_range(
-        volumeSlider,
-        0,
-        100
+    lv_obj_add_style(
+        volumeTitle,
+        &styles.body,
+        0
     );
+
+    char volumeText[16];
+
+    snprintf(
+        volumeText,
+        sizeof(volumeText),
+        "%u%%",
+        (unsigned int)systemState.volume
+    );
+
+    picoVolumeValueLabel = lv_label_create(container);
+
+    lv_label_set_text(
+        picoVolumeValueLabel,
+        volumeText
+    );
+
+    lv_obj_add_style(
+        picoVolumeValueLabel,
+        &styles.heading,
+        0
+    );
+
+    lv_obj_t *slider = lv_slider_create(container);
+
+    lv_obj_set_width(slider, LV_PCT(100));
+    lv_obj_set_height(slider, 16);
+
+    lv_slider_set_range(slider, 0, 100);
 
     lv_slider_set_value(
-        volumeSlider,
-        picoVolume,
+        slider,
+        systemState.volume,
         LV_ANIM_OFF
     );
 
     lv_obj_add_event_cb(
-        volumeSlider,
+        slider,
         volumeSliderEvent,
         LV_EVENT_VALUE_CHANGED,
         nullptr
     );
 
-    makeSwitch(
-        volumeCard,
-        "Mute",
-        picoMute,
-        muteToggleEvent
+    lv_obj_t *minimumLabel = lv_label_create(container);
+
+    lv_label_set_text(
+        minimumLabel,
+        "0%                         100%"
     );
 
-    soundStatusLabel =
-        makeLabel(
-            volumeCard,
-            "Audio hardware status: Not configured.",
-            13,
-            C_MUTED
-        );
-
-    lv_obj_t *audioCard = makeCard(page);
-
-    makeLabel(
-        audioCard,
-        "Audio Hardware",
-        20,
-        C_TEXT
-    );
-
-    makeLabel(
-        audioCard,
-        "PICO can prepare volume controls now. Actual microphone and speaker operation requires compatible I2S hardware and its driver.",
-        13,
-        C_MUTED
-    );
-
-    makeLabel(
-        audioCard,
-        "Planned microphone: INMP441",
-        13,
-        C_TEXT
-    );
-
-    makeLabel(
-        audioCard,
-        "Planned amplifier: MAX98357A",
-        13,
-        C_TEXT
-    );
-
-    makeButton(
-        page,
-        "Back to Settings",
-        C_PURPLE,
-        [](lv_event_t *event) {
-            (void)event;
-            navigateTo(PicoUI::Page::SETTINGS);
-        }
-    );
-
-    applyVolume(picoVolume);
-}
-
-// ------------------------------------------------------------
-// General system information
-// ------------------------------------------------------------
-
-static void showSystem() {
-    lv_obj_t *page = makeScrollPage("System Settings");
-
-    if (page == nullptr) return;
-
-    lv_obj_t *systemCard = makeCard(page);
-
-    makeLabel(
-        systemCard,
-        "PICO System",
-        20,
-        C_TEXT
-    );
-
-    makeLabel(
-        systemCard,
-        "Personal Intelligence & Creative Operator",
-        14,
-        C_MUTED
-    );
-
-    makeLabel(
-        systemCard,
-        "Device: ESP32-S3",
-        14,
-        C_TEXT
-    );
-
-    makeLabel(
-        systemCard,
-        "Display: 320 x 480",
-        14,
-        C_TEXT
-    );
-
-    makeLabel(
-        systemCard,
-        "Firmware: PICO",
-        14,
-        C_TEXT
-    );
-
-    lv_obj_t *memoryCard = makeCard(page);
-
-    makeLabel(
-        memoryCard,
-        "Memory Information",
-        20,
-        C_TEXT
-    );
-
-    size_t freeHeap = ESP.getFreeHeap();
-    size_t totalHeap = ESP.getHeapSize();
-    size_t freePsram = ESP.getFreePsram();
-
-    String heapText = "Free Heap: ";
-    heapText += String(freeHeap / 1024);
-    heapText += " KB";
-
-    makeLabel(
-        memoryCard,
-        heapText.c_str(),
-        14,
-        C_TEXT
-    );
-
-    String totalText = "Total Heap: ";
-    totalText += String(totalHeap / 1024);
-    totalText += " KB";
-
-    makeLabel(
-        memoryCard,
-        totalText.c_str(),
-        14,
-        C_TEXT
-    );
-
-    String psramText = "Free PSRAM: ";
-    psramText += String(freePsram / 1024);
-    psramText += " KB";
-
-    makeLabel(
-        memoryCard,
-        psramText.c_str(),
-        14,
-        C_TEXT
-    );
-
-    lv_obj_t *statusCard = makeCard(page);
-
-    makeLabel(
-        statusCard,
-        "System Status",
-        20,
-        C_TEXT
-    );
-
-    systemStatusLabel =
-        makeLabel(
-            statusCard,
-            "System running.",
-            14,
-            C_GREEN
-        );
-
-    makeButton(
-        page,
-        "Refresh System Information",
-        C_BLUE,
-        [](lv_event_t *event) {
-            (void)event;
-            showSystem();
-        }
-    );
-
-    makeButton(
-        page,
-        "Back to Settings",
-        C_PURPLE,
-        [](lv_event_t *event) {
-            (void)event;
-            navigateTo(PicoUI::Page::SETTINGS);
-        }
+    lv_obj_add_style(
+        minimumLabel,
+        &styles.secondaryText,
+        0
     );
 }
+
+
+// ------------------------------------------------------------
+// SYSTEM SETTINGS PAGE
+// ------------------------------------------------------------
+
+void showSystemSettingsPage() {
+    lv_obj_t *container =
+        createSettingsContainer("System Settings");
+
+    if (container == nullptr) {
+        return;
+    }
+
+    lv_obj_t *modeLabel = lv_label_create(container);
+
+    lv_label_set_text(
+        modeLabel,
+        isOwnerMode()
+            ? "Current Mode: Owner Mode"
+            : "Current Mode: Public Mode"
+    );
+
+    lv_obj_add_style(
+        modeLabel,
+        &styles.body,
+        0
+    );
+
+    lv_obj_t *statusLabel = lv_label_create(container);
+
+    lv_label_set_text(
+        statusLabel,
+        systemState.statusText.c_str()
+    );
+
+    lv_obj_add_style(
+        statusLabel,
+        &styles.secondaryText,
+        0
+    );
+}
+
+
 // ============================================================
-// PART 6/7 — SECURITY, PRIVACY, POWER AND SETTINGS
+// END OF PART 5/10
 // ============================================================
 
-// ------------------------------------------------------------
-// Security and privacy settings state
-// ------------------------------------------------------------
+// ============================================================
+// PART 6/10
+// WIFI SETTINGS & NETWORK CONTROL
+// ============================================================
 
-static bool picoOwnerMode = true;
-static bool picoPrivacyEnabled = true;
-static bool picoHistoryEnabled = true;
-static bool picoPermissionRequired = true;
+static lv_obj_t *picoWiFiStatusLabel = nullptr;
+static lv_obj_t *picoWiFiSSIDInput = nullptr;
+static lv_obj_t *picoWiFiPasswordInput = nullptr;
+static lv_obj_t *picoWiFiScanContainer = nullptr;
 
-static lv_obj_t *securityStatusLabel = nullptr;
-static lv_obj_t *privacyStatusLabel = nullptr;
-static lv_obj_t *powerStatusLabel = nullptr;
 
 // ------------------------------------------------------------
-// Owner mode
+// WIFI STATUS TEXT
 // ------------------------------------------------------------
 
-static void switchOwnerModeEvent(lv_event_t *event) {
-    (void)event;
+static const char *getWiFiStatusText() {
+    switch (WiFi.status()) {
+        case WL_CONNECTED:
+            return "Connected";
 
-    PicoUI::setMode(PicoUI::Mode::OWNER);
+        case WL_NO_SSID_AVAIL:
+            return "Network not found";
 
-    picoOwnerMode = true;
+        case WL_CONNECT_FAILED:
+            return "Connection failed";
 
-    if (securityStatusLabel != nullptr) {
-        setLabelText(
-            securityStatusLabel,
-            "Owner Mode selected."
-        );
-    }
+        case WL_CONNECTION_LOST:
+            return "Connection lost";
 
-    navigateTo(PicoUI::Page::HOME);
-}
+        case WL_DISCONNECTED:
+            return "Disconnected";
 
-// ------------------------------------------------------------
-// Public mode
-// ------------------------------------------------------------
+        case WL_IDLE_STATUS:
+            return "Connecting...";
 
-static void switchPublicModeEvent(lv_event_t *event) {
-    (void)event;
-
-    PicoUI::setMode(PicoUI::Mode::PUBLIC);
-
-    picoOwnerMode = false;
-
-    if (securityStatusLabel != nullptr) {
-        setLabelText(
-            securityStatusLabel,
-            "Public Mode selected."
-        );
-    }
-
-    navigateTo(PicoUI::Page::HOME);
-}
-
-// ------------------------------------------------------------
-// Security permission setting
-// ------------------------------------------------------------
-
-static void permissionToggleEvent(lv_event_t *event) {
-    lv_obj_t *toggle = lv_event_get_target(event);
-
-    picoPermissionRequired =
-        lv_obj_has_state(
-            toggle,
-            LV_STATE_CHECKED
-        );
-
-    if (securityStatusLabel != nullptr) {
-        setLabelText(
-            securityStatusLabel,
-            picoPermissionRequired
-                ? "Permission protection enabled."
-                : "Permission protection disabled."
-        );
+        default:
+            return "WiFi unavailable";
     }
 }
 
+
 // ------------------------------------------------------------
-// Security page
+// WIFI STATUS DISPLAY
 // ------------------------------------------------------------
 
-static void showSecurity() {
-    lv_obj_t *page = makeScrollPage("Security & Owner");
+static void updateWiFiStatusLabel() {
+    if (picoWiFiStatusLabel == nullptr) {
+        return;
+    }
 
-    if (page == nullptr) return;
+    char statusText[100];
 
-    lv_obj_t *modeCard = makeCard(page);
-
-    makeLabel(
-        modeCard,
-        "PICO Operating Mode",
-        20,
-        C_TEXT
-    );
-
-    makeLabel(
-        modeCard,
-        "Owner Mode provides access to owner features. Public Mode provides a limited interface.",
-        13,
-        C_MUTED
-    );
-
-    makeButton(
-        modeCard,
-        "Switch to Owner Mode",
-        C_BLUE,
-        switchOwnerModeEvent
-    );
-
-    makeButton(
-        modeCard,
-        "Switch to Public Mode",
-        C_PURPLE,
-        switchPublicModeEvent
-    );
-
-    lv_obj_t *permissionCard = makeCard(page);
-
-    makeLabel(
-        permissionCard,
-        "Permission Controls",
-        20,
-        C_TEXT
-    );
-
-    makeSwitch(
-        permissionCard,
-        "Require permission for important actions",
-        picoPermissionRequired,
-        permissionToggleEvent
-    );
-
-    makeLabel(
-        permissionCard,
-        "Important file operations should request confirmation. Full voice-based owner verification requires a microphone and a separate authentication module.",
-        13,
-        C_MUTED
-    );
-
-    securityStatusLabel =
-        makeLabel(
-            page,
-            "Security settings ready.",
-            14,
-            C_GREEN
+    if (WiFi.status() == WL_CONNECTED) {
+        snprintf(
+            statusText,
+            sizeof(statusText),
+            "Connected\nSSID: %s\nIP: %s",
+            WiFi.SSID().c_str(),
+            WiFi.localIP().toString().c_str()
         );
-
-    makeButton(
-        page,
-        "Back to Settings",
-        C_PURPLE,
-        [](lv_event_t *event) {
-            (void)event;
-            navigateTo(PicoUI::Page::SETTINGS);
-        }
-    );
-}
-
-// ------------------------------------------------------------
-// Privacy settings callbacks
-// ------------------------------------------------------------
-
-static void privacyToggleEvent(lv_event_t *event) {
-    lv_obj_t *toggle = lv_event_get_target(event);
-
-    picoPrivacyEnabled =
-        lv_obj_has_state(
-            toggle,
-            LV_STATE_CHECKED
-        );
-
-    if (privacyStatusLabel != nullptr) {
-        setLabelText(
-            privacyStatusLabel,
-            picoPrivacyEnabled
-                ? "Privacy protection enabled."
-                : "Privacy protection disabled."
+    } else {
+        snprintf(
+            statusText,
+            sizeof(statusText),
+            "WiFi: %s",
+            getWiFiStatusText()
         );
     }
+
+    lv_label_set_text(
+        picoWiFiStatusLabel,
+        statusText
+    );
 }
 
+
 // ------------------------------------------------------------
-// History toggle
+// WIFI PAGE BUTTON CALLBACKS
 // ------------------------------------------------------------
 
-static void historyToggleEvent(lv_event_t *event) {
-    lv_obj_t *toggle = lv_event_get_target(event);
-
-    picoHistoryEnabled =
-        lv_obj_has_state(
-            toggle,
-            LV_STATE_CHECKED
-        );
-
-    if (privacyStatusLabel != nullptr) {
-        setLabelText(
-            privacyStatusLabel,
-            picoHistoryEnabled
-                ? "History option enabled."
-                : "History option disabled."
-        );
+static void wifiScanButtonEvent(lv_event_t *event) {
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
     }
+
+    navigateTo(UIPage::WIFI_SCAN);
 }
 
-// ------------------------------------------------------------
-// Privacy page
-// ------------------------------------------------------------
+static void wifiConnectButtonEvent(lv_event_t *event) {
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
 
-static void showPrivacy() {
-    lv_obj_t *page = makeScrollPage("Privacy & History");
+    navigateTo(UIPage::WIFI_CONNECT);
+}
 
-    if (page == nullptr) return;
+static void wifiDisconnectButtonEvent(lv_event_t *event) {
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
 
-    lv_obj_t *privacyCard = makeCard(page);
+    WiFi.disconnect();
 
-    makeLabel(
-        privacyCard,
-        "Privacy Controls",
-        20,
-        C_TEXT
-    );
+    updateWiFiStatusLabel();
 
-    makeSwitch(
-        privacyCard,
-        "Privacy Protection",
-        picoPrivacyEnabled,
-        privacyToggleEvent
-    );
-
-    makeSwitch(
-        privacyCard,
-        "Conversation History",
-        picoHistoryEnabled,
-        historyToggleEvent
-    );
-
-    lv_obj_t *permissionCard = makeCard(page);
-
-    makeLabel(
-        permissionCard,
-        "Data and Permissions",
-        20,
-        C_TEXT
-    );
-
-    makeLabel(
-        permissionCard,
-        "PICO should request permission before important file creation, modification or deletion.",
-        13,
-        C_MUTED
-    );
-
-    makeLabel(
-        permissionCard,
-        "History storage and deletion require a dedicated SD-card history module.",
-        13,
-        C_MUTED
-    );
-
-    privacyStatusLabel =
-        makeLabel(
-            page,
-            "Privacy settings ready.",
-            14,
-            C_GREEN
-        );
-
-    makeButton(
-        page,
-        "Back to Settings",
-        C_PURPLE,
-        [](lv_event_t *event) {
-            (void)event;
-            navigateTo(PicoUI::Page::SETTINGS);
-        }
+    showNotification(
+        "WiFi",
+        "Disconnect requested",
+        NOTIFICATION_INFO
     );
 }
 
-// ------------------------------------------------------------
-// Power page
-// ------------------------------------------------------------
-
-static void showPower() {
-    lv_obj_t *page = makeScrollPage("Power Settings");
-
-    if (page == nullptr) return;
-
-    lv_obj_t *powerCard = makeCard(page);
-
-    makeLabel(
-        powerCard,
-        "Power Management",
-        20,
-        C_TEXT
-    );
-
-    makeLabel(
-        powerCard,
-        "PICO uses an external power bank. Actual power on/off control depends on the power bank and physical power circuit.",
-        13,
-        C_MUTED
-    );
-
-    powerStatusLabel =
-        makeLabel(
-            powerCard,
-            "Device is running.",
-            14,
-            C_GREEN
-        );
-
-    makeLabel(
-        powerCard,
-        "Use the physical power button to turn the device on or off.",
-        13,
-        C_MUTED
-    );
-
-    makeButton(
-        powerCard,
-        "Restart PICO",
-        C_ORANGE,
-        [](lv_event_t *event) {
-            (void)event;
-
-            lv_obj_t *message = lv_msgbox_create(
-                nullptr,
-                "Restart PICO",
-                "Are you sure you want to restart?",
-                nullptr,
-                true
-            );
-
-            if (message == nullptr) return;
-
-            lv_obj_t *restartButton =
-                lv_msgbox_add_footer_button(
-                    message,
-                    "Restart"
-                );
-
-            lv_obj_t *cancelButton =
-                lv_msgbox_add_footer_button(
-                    message,
-                    "Cancel"
-                );
-
-            lv_obj_add_event_cb(
-                restartButton,
-                [](lv_event_t *e) {
-                    (void)e;
-                    ESP.restart();
-                },
-                LV_EVENT_CLICKED,
-                nullptr
-            );
-
-            lv_obj_add_event_cb(
-                cancelButton,
-                [](lv_event_t *e) {
-                    (void)e;
-
-                    lv_obj_t *msg =
-                        lv_event_get_current_target(e);
-
-                    lv_obj_t *parent =
-                        lv_obj_get_parent(msg);
-
-                    if (parent != nullptr) {
-                        lv_msgbox_close(parent);
-                    }
-                },
-                LV_EVENT_CLICKED,
-                nullptr
-            );
-        }
-    );
-
-    makeLabel(
-        powerCard,
-        "Deep sleep and automatic shutdown are not enabled in this version.",
-        13,
-        C_MUTED
-    );
-
-    makeButton(
-        page,
-        "Back to Settings",
-        C_PURPLE,
-        [](lv_event_t *event) {
-            (void)event;
-            navigateTo(PicoUI::Page::SETTINGS);
-        }
-    );
-}
 
 // ------------------------------------------------------------
-// About page
+// WIFI BUTTON CREATOR
 // ------------------------------------------------------------
 
-static void showAbout() {
-    lv_obj_t *page = makeScrollPage("About PICO");
-
-    if (page == nullptr) return;
-
-    lv_obj_t *aboutCard = makeCard(page);
-
-    makeLabel(
-        aboutCard,
-        "PICO",
-        25,
-        C_BLUE
-    );
-
-    makeLabel(
-        aboutCard,
-        "Personal Intelligence & Creative Operator",
-        15,
-        C_TEXT
-    );
-
-    makeLabel(
-        aboutCard,
-        "Project: YEASIN AI POCKET",
-        14,
-        C_TEXT
-    );
-
-    makeLabel(
-        aboutCard,
-        "Hardware: ESP32-S3",
-        14,
-        C_TEXT
-    );
-
-    makeLabel(
-        aboutCard,
-        "Display: 320 x 480 Capacitive Touchscreen",
-        14,
-        C_TEXT
-    );
-
-    makeLabel(
-        aboutCard,
-        "Storage: External microSD card",
-        14,
-        C_TEXT
-    );
-
-    makeLabel(
-        aboutCard,
-        "Firmware: PICO Firmware",
-        14,
-        C_TEXT
-    );
-
-    makeLabel(
-        aboutCard,
-        "Advanced AI, voice interaction, browser and media functions require their respective software modules and hardware or internet access.",
-        13,
-        C_MUTED
-    );
-
-    makeButton(
-        page,
-        "Back to Settings",
-        C_PURPLE,
-        [](lv_event_t *event) {
-            (void)event;
-            navigateTo(PicoUI::Page::SETTINGS);
-        }
-    );
-}
-
-// ------------------------------------------------------------
-// Settings navigation helper
-// ------------------------------------------------------------
-
-static void addSettingsButton(
+static lv_obj_t *createWiFiButton(
     lv_obj_t *parent,
-    const char *title,
-    const char *description,
-    lv_color_t color,
-    PicoUI::Page destination
+    const char *text,
+    lv_event_cb_t callback
 ) {
-    lv_obj_t *card = makeCard(parent);
+    if (parent == nullptr) {
+        return nullptr;
+    }
 
-    if (card == nullptr) return;
+    lv_obj_t *button = lv_button_create(parent);
 
-    makeLabel(
-        card,
-        title,
-        17,
-        C_TEXT
+    lv_obj_set_width(button, LV_PCT(100));
+    lv_obj_set_height(button, 46);
+
+    lv_obj_add_style(
+        button,
+        &styles.secondaryButton,
+        0
     );
 
-    if (description != nullptr) {
-        makeLabel(
-            card,
-            description,
-            12,
-            C_MUTED
+    lv_obj_t *label = lv_label_create(button);
+
+    lv_label_set_text(label, text);
+    lv_obj_center(label);
+
+    lv_obj_add_event_cb(
+        button,
+        callback,
+        LV_EVENT_CLICKED,
+        nullptr
+    );
+
+    return button;
+}
+
+
+// ------------------------------------------------------------
+// MAIN WIFI PAGE
+// ------------------------------------------------------------
+
+void showWiFiPage() {
+    lv_obj_t *container =
+        createSettingsContainer("WiFi Settings");
+
+    if (container == nullptr) {
+        return;
+    }
+
+    picoWiFiStatusLabel = lv_label_create(container);
+
+    lv_obj_add_style(
+        picoWiFiStatusLabel,
+        &styles.body,
+        0
+    );
+
+    lv_label_set_long_mode(
+        picoWiFiStatusLabel,
+        LV_LABEL_LONG_WRAP
+    );
+
+    lv_obj_set_width(
+        picoWiFiStatusLabel,
+        LV_PCT(100)
+    );
+
+    updateWiFiStatusLabel();
+
+    createWiFiButton(
+        container,
+        "Scan Networks",
+        wifiScanButtonEvent
+    );
+
+    createWiFiButton(
+        container,
+        "Connect to WiFi",
+        wifiConnectButtonEvent
+    );
+
+    createWiFiButton(
+        container,
+        "Disconnect",
+        wifiDisconnectButtonEvent
+    );
+}
+
+
+// ------------------------------------------------------------
+// WIFI NETWORK SCAN
+// ------------------------------------------------------------
+
+static void scanWiFiNetworks() {
+    if (picoWiFiScanContainer == nullptr) {
+        return;
+    }
+
+    lv_obj_clean(picoWiFiScanContainer);
+
+    lv_obj_t *loadingLabel =
+        lv_label_create(picoWiFiScanContainer);
+
+    lv_label_set_text(
+        loadingLabel,
+        "Scanning networks..."
+    );
+
+    // Synchronous scan using ESP32 Arduino WiFi API.
+    int networkCount = WiFi.scanNetworks();
+
+    lv_obj_clean(picoWiFiScanContainer);
+
+    if (networkCount < 0) {
+        lv_obj_t *errorLabel =
+            lv_label_create(picoWiFiScanContainer);
+
+        lv_label_set_text(
+            errorLabel,
+            "Network scan failed."
+        );
+
+        WiFi.scanDelete();
+        return;
+    }
+
+    if (networkCount == 0) {
+        lv_obj_t *emptyLabel =
+            lv_label_create(picoWiFiScanContainer);
+
+        lv_label_set_text(
+            emptyLabel,
+            "No networks found."
+        );
+
+        WiFi.scanDelete();
+        return;
+    }
+
+    // Display at most 12 networks to limit UI memory use.
+    int displayCount = networkCount;
+
+    if (displayCount > 12) {
+        displayCount = 12;
+    }
+
+    for (int i = 0; i < displayCount; i++) {
+        String networkName = WiFi.SSID(i);
+        int signalStrength = WiFi.RSSI(i);
+
+        char networkText[100];
+
+        if (networkName.length() == 0) {
+            networkName = "Hidden Network";
+        }
+
+        snprintf(
+            networkText,
+            sizeof(networkText),
+            "%s  |  %d dBm",
+            networkName.c_str(),
+            signalStrength
+        );
+
+        lv_obj_t *networkLabel =
+            lv_label_create(picoWiFiScanContainer);
+
+        lv_label_set_text(
+            networkLabel,
+            networkText
+        );
+
+        lv_obj_set_width(
+            networkLabel,
+            LV_PCT(100)
+        );
+
+        lv_label_set_long_mode(
+            networkLabel,
+            LV_LABEL_LONG_WRAP
+        );
+
+        lv_obj_add_style(
+            networkLabel,
+            &styles.body,
+            0
         );
     }
 
-    makeButton(
+    WiFi.scanDelete();
+}
+
+
+// ------------------------------------------------------------
+// WIFI SCAN PAGE
+// ------------------------------------------------------------
+
+static void wifiRefreshScanEvent(lv_event_t *event) {
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
+
+    scanWiFiNetworks();
+}
+
+void showWiFiScanPage() {
+    lv_obj_t *container =
+        createSettingsContainer("Available Networks");
+
+    if (container == nullptr) {
+        return;
+    }
+
+    createWiFiButton(
+        container,
+        "Refresh Networks",
+        wifiRefreshScanEvent
+    );
+
+    picoWiFiScanContainer = lv_obj_create(container);
+
+    lv_obj_set_width(
+        picoWiFiScanContainer,
+        LV_PCT(100)
+    );
+
+    lv_obj_set_height(
+        picoWiFiScanContainer,
+        LV_SIZE_CONTENT
+    );
+
+    lv_obj_set_flex_flow(
+        picoWiFiScanContainer,
+        LV_FLEX_FLOW_COLUMN
+    );
+
+    lv_obj_set_style_pad_all(
+        picoWiFiScanContainer,
+        6,
+        0
+    );
+
+    lv_obj_set_style_pad_gap(
+        picoWiFiScanContainer,
+        8,
+        0
+    );
+
+    lv_obj_set_style_bg_opa(
+        picoWiFiScanContainer,
+        LV_OPA_TRANSP,
+        0
+    );
+
+    lv_obj_set_style_border_width(
+        picoWiFiScanContainer,
+        0,
+        0
+    );
+
+    scanWiFiNetworks();
+}
+
+
+// ------------------------------------------------------------
+// WIFI TEXTAREA FOCUS CALLBACK
+// ------------------------------------------------------------
+
+static void wifiInputFocusEvent(lv_event_t *event) {
+    lv_event_code_t code = lv_event_get_code(event);
+
+    if (code != LV_EVENT_FOCUSED) {
+        return;
+    }
+
+    lv_obj_t *textarea =
+        static_cast<lv_obj_t *>(lv_event_get_target(event));
+
+    if (ui.keyboard != nullptr) {
+        lv_keyboard_set_textarea(
+            ui.keyboard,
+            textarea
+        );
+
+        lv_obj_clear_flag(
+            ui.keyboard,
+            LV_OBJ_FLAG_HIDDEN
+        );
+    }
+}
+
+
+// ------------------------------------------------------------
+// WIFI CONNECT CALLBACK
+// ------------------------------------------------------------
+
+static void wifiConnectSubmitEvent(lv_event_t *event) {
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
+
+    if (picoWiFiSSIDInput == nullptr ||
+        picoWiFiPasswordInput == nullptr) {
+        return;
+    }
+
+    const char *ssid =
+        lv_textarea_get_text(picoWiFiSSIDInput);
+
+    const char *password =
+        lv_textarea_get_text(picoWiFiPasswordInput);
+
+    if (ssid == nullptr || strlen(ssid) == 0) {
+        showNotification(
+            "WiFi",
+            "Enter a network name",
+            NOTIFICATION_WARNING
+        );
+
+        return;
+    }
+
+    if (ui.keyboard != nullptr) {
+        lv_obj_add_flag(
+            ui.keyboard,
+            LV_OBJ_FLAG_HIDDEN
+        );
+    }
+
+    WiFi.mode(WIFI_STA);
+
+    WiFi.begin(ssid, password);
+
+    showNotification(
+        "WiFi",
+        "Connection requested",
+        NOTIFICATION_INFO
+    );
+
+    if (picoWiFiStatusLabel != nullptr) {
+        lv_label_set_text(
+            picoWiFiStatusLabel,
+            "Connecting to WiFi..."
+        );
+    }
+}
+
+
+// ------------------------------------------------------------
+// WIFI CONNECT PAGE
+// ------------------------------------------------------------
+
+void showWiFiConnectPage() {
+    lv_obj_t *container =
+        createSettingsContainer("Connect to WiFi");
+
+    if (container == nullptr) {
+        return;
+    }
+
+    lv_obj_t *ssidLabel = lv_label_create(container);
+
+    lv_label_set_text(
+        ssidLabel,
+        "Network Name (SSID)"
+    );
+
+    lv_obj_add_style(
+        ssidLabel,
+        &styles.body,
+        0
+    );
+
+    picoWiFiSSIDInput =
+        lv_textarea_create(container);
+
+    lv_obj_set_width(
+        picoWiFiSSIDInput,
+        LV_PCT(100)
+    );
+
+    lv_textarea_set_one_line(
+        picoWiFiSSIDInput,
+        true
+    );
+
+    lv_textarea_set_placeholder_text(
+        picoWiFiSSIDInput,
+        "Enter WiFi name"
+    );
+
+    lv_obj_add_event_cb(
+        picoWiFiSSIDInput,
+        wifiInputFocusEvent,
+        LV_EVENT_FOCUSED,
+        nullptr
+    );
+
+    lv_obj_t *passwordLabel =
+        lv_label_create(container);
+
+    lv_label_set_text(
+        passwordLabel,
+        "WiFi Password"
+    );
+
+    lv_obj_add_style(
+        passwordLabel,
+        &styles.body,
+        0
+    );
+
+    picoWiFiPasswordInput =
+        lv_textarea_create(container);
+
+    lv_obj_set_width(
+        picoWiFiPasswordInput,
+        LV_PCT(100)
+    );
+
+    lv_textarea_set_one_line(
+        picoWiFiPasswordInput,
+        true
+    );
+
+    lv_textarea_set_password_mode(
+        picoWiFiPasswordInput,
+        true
+    );
+
+    lv_textarea_set_placeholder_text(
+        picoWiFiPasswordInput,
+        "Enter password"
+    );
+
+    lv_obj_add_event_cb(
+        picoWiFiPasswordInput,
+        wifiInputFocusEvent,
+        LV_EVENT_FOCUSED,
+        nullptr
+    );
+
+    lv_obj_t *connectButton =
+        lv_button_create(container);
+
+    lv_obj_set_width(
+        connectButton,
+        LV_PCT(100)
+    );
+
+    lv_obj_set_height(
+        connectButton,
+        46
+    );
+
+    lv_obj_add_style(
+        connectButton,
+        &styles.primaryButton,
+        0
+    );
+
+    lv_obj_t *connectLabel =
+        lv_label_create(connectButton);
+
+    lv_label_set_text(
+        connectLabel,
+        "Connect"
+    );
+
+    lv_obj_center(connectLabel);
+
+    lv_obj_add_event_cb(
+        connectButton,
+        wifiConnectSubmitEvent,
+        LV_EVENT_CLICKED,
+        nullptr
+    );
+
+    // Create a hidden on-screen keyboard.
+    ui.keyboard = lv_keyboard_create(container);
+
+    lv_keyboard_set_mode(
+        ui.keyboard,
+        LV_KEYBOARD_MODE_TEXT_LOWER
+    );
+
+    lv_obj_set_width(
+        ui.keyboard,
+        LV_PCT(100)
+    );
+
+    lv_obj_add_flag(
+        ui.keyboard,
+        LV_OBJ_FLAG_HIDDEN
+    );
+}
+
+
+// ============================================================
+// END OF PART 6/10
+// ============================================================
+
+// ============================================================
+// PART 7/10
+// PICO HOME DASHBOARD
+// OWNER MODE & PUBLIC MODE
+// ============================================================
+
+// ------------------------------------------------------------
+// DASHBOARD PAGE DATA
+// ------------------------------------------------------------
+
+struct PicoDashboardItem {
+    const char *title;
+    const char *description;
+    UIPage page;
+};
+
+// ------------------------------------------------------------
+// DASHBOARD BUTTON CALLBACK
+// ------------------------------------------------------------
+
+static void dashboardItemEvent(lv_event_t *event) {
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
+
+    UIPage *targetPage =
+        static_cast<UIPage *>(lv_event_get_user_data(event));
+
+    if (targetPage == nullptr) {
+        return;
+    }
+
+    navigateTo(*targetPage);
+}
+
+
+// ------------------------------------------------------------
+// DASHBOARD CARD CREATOR
+// ------------------------------------------------------------
+
+static void createDashboardCard(
+    lv_obj_t *parent,
+    const PicoDashboardItem &item
+) {
+    if (parent == nullptr) {
+        return;
+    }
+
+    lv_obj_t *card = lv_button_create(parent);
+
+    lv_obj_set_width(card, LV_PCT(100));
+    lv_obj_set_height(card, 64);
+
+    lv_obj_set_style_bg_color(
         card,
-        "Open",
-        color,
-        [](lv_event_t *event) {
-            PicoUI::Page page =
-                (PicoUI::Page)(intptr_t)
-                lv_event_get_user_data(event);
+        picoColor(0xFFFFFF),
+        0
+    );
 
-            navigateTo(page);
+    lv_obj_set_style_bg_opa(
+        card,
+        LV_OPA_COVER,
+        0
+    );
+
+    lv_obj_set_style_border_width(card, 1, 0);
+
+    lv_obj_set_style_border_color(
+        card,
+        picoColor(0xE4EAF4),
+        0
+    );
+
+    lv_obj_set_style_radius(card, 14, 0);
+
+    lv_obj_set_style_pad_all(card, 10, 0);
+
+    lv_obj_set_flex_flow(
+        card,
+        LV_FLEX_FLOW_COLUMN
+    );
+
+    lv_obj_set_flex_align(
+        card,
+        LV_FLEX_ALIGN_CENTER,
+        LV_FLEX_ALIGN_START,
+        LV_FLEX_ALIGN_CENTER
+    );
+
+    lv_obj_t *title = lv_label_create(card);
+
+    lv_label_set_text(
+        title,
+        item.title
+    );
+
+    lv_obj_add_style(
+        title,
+        &styles.heading,
+        0
+    );
+
+    lv_obj_t *description = lv_label_create(card);
+
+    lv_label_set_text(
+        description,
+        item.description
+    );
+
+    lv_obj_add_style(
+        description,
+        &styles.secondaryText,
+        0
+    );
+
+    // Keep the destination page available to the event callback.
+    UIPage *pageData = new UIPage(item.page);
+
+    lv_obj_add_event_cb(
+        card,
+        dashboardItemEvent,
+        LV_EVENT_CLICKED,
+        pageData
+    );
+
+    // Release callback data when the card is deleted.
+    lv_obj_add_event_cb(
+        card,
+        [](lv_event_t *deleteEvent) {
+            if (lv_event_get_code(deleteEvent) == LV_EVENT_DELETE) {
+                UIPage *data =
+                    static_cast<UIPage *>(
+                        lv_event_get_user_data(deleteEvent)
+                    );
+
+                delete data;
+            }
         },
-        (void *)(intptr_t)destination
+        LV_EVENT_DELETE,
+        pageData
     );
 }
 
+
 // ------------------------------------------------------------
-// Main settings page
+// DASHBOARD SECTION TITLE
 // ------------------------------------------------------------
 
-static void showSettings() {
-    lv_obj_t *page = makeScrollPage("Settings");
+static void createDashboardSectionTitle(
+    lv_obj_t *parent,
+    const char *text
+) {
+    if (parent == nullptr) {
+        return;
+    }
 
-    if (page == nullptr) return;
+    lv_obj_t *label = lv_label_create(parent);
 
-    makeLabel(
-        page,
-        "Configure your PICO device.",
-        14,
-        C_MUTED
+    lv_label_set_text(
+        label,
+        text
     );
 
-    addSettingsButton(
-        page,
-        "Wi-Fi & Network",
-        "Connect to Wi-Fi and manage networks.",
-        C_BLUE,
-        PicoUI::Page::NETWORK
+    lv_obj_add_style(
+        label,
+        &styles.heading,
+        0
     );
 
-    addSettingsButton(
-        page,
-        "Display",
-        "Brightness and screen options.",
-        C_PURPLE,
-        PicoUI::Page::DISPLAY_SETTINGS
-    );
-
-    addSettingsButton(
-        page,
-        "Sound",
-        "Volume and audio configuration.",
-        C_GREEN,
-        PicoUI::Page::SOUND
-    );
-
-    addSettingsButton(
-        page,
-        "Storage",
-        "SD card information and file manager.",
-        C_BLUE,
-        PicoUI::Page::STORAGE
-    );
-
-    addSettingsButton(
-        page,
-        "Security & Owner",
-        "Owner Mode, Public Mode and permissions.",
-        C_ORANGE,
-        PicoUI::Page::SECURITY
-    );
-
-    addSettingsButton(
-        page,
-        "Privacy & History",
-        "Privacy and conversation history settings.",
-        C_PURPLE,
-        PicoUI::Page::PRIVACY
-    );
-
-    addSettingsButton(
-        page,
-        "Power",
-        "Power management and restart.",
-        C_RED,
-        PicoUI::Page::POWER
-    );
-
-    addSettingsButton(
-        page,
-        "System",
-        "Hardware, memory and system information.",
-        C_BLUE,
-        PicoUI::Page::SYSTEM
-    );
-
-    addSettingsButton(
-        page,
-        "About PICO",
-        "Firmware and device information.",
-        C_GREEN,
-        PicoUI::Page::ABOUT
+    lv_obj_set_width(
+        label,
+        LV_PCT(100)
     );
 }
-// ============================================================
-// PART 7/7 — MAIN NAVIGATION AND PICO CORE SYSTEM
-// ============================================================
+
 
 // ------------------------------------------------------------
-// Navigation state
+// HOME DASHBOARD CREATOR
 // ------------------------------------------------------------
 
-static PicoUI::Page picoActivePage = PicoUI::Page::HOME;
-static PicoUI::Page picoPreviousPage = PicoUI::Page::HOME;
+void createHomeScreen() {
+    if (ui.content == nullptr) {
+        return;
+    }
 
-static PicoUI::Mode picoActiveMode = PicoUI::Mode::OWNER;
+    clearContent();
 
-static bool picoUIInitialized = false;
+    // Dashboard root container.
+    lv_obj_t *dashboard = lv_obj_create(ui.content);
 
-static uint32_t lastWiFiUIUpdate = 0;
-static uint32_t lastStorageUIUpdate = 0;
+    lv_obj_set_width(
+        dashboard,
+        LV_PCT(100)
+    );
 
-static const uint32_t WIFI_UPDATE_INTERVAL = 2000;
-static const uint32_t STORAGE_UPDATE_INTERVAL = 5000;
+    lv_obj_set_height(
+        dashboard,
+        LV_SIZE_CONTENT
+    );
 
-// ------------------------------------------------------------
-// Page routing
-// ------------------------------------------------------------
+    lv_obj_set_flex_flow(
+        dashboard,
+        LV_FLEX_FLOW_COLUMN
+    );
 
-static void showCurrentPage() {
+    lv_obj_set_flex_align(
+        dashboard,
+        LV_FLEX_ALIGN_START,
+        LV_FLEX_ALIGN_CENTER,
+        LV_FLEX_ALIGN_CENTER
+    );
 
-    switch (picoActivePage) {
+    lv_obj_set_style_pad_all(
+        dashboard,
+        8,
+        0
+    );
 
-        case PicoUI::Page::HOME:
-            showHome();
-            break;
+    lv_obj_set_style_pad_gap(
+        dashboard,
+        10,
+        0
+    );
 
-        case PicoUI::Page::SETTINGS:
-            showSettings();
-            break;
+    lv_obj_set_style_bg_opa(
+        dashboard,
+        LV_OPA_TRANSP,
+        0
+    );
 
-        case PicoUI::Page::NETWORK:
-            showWiFi();
-            break;
+    lv_obj_set_style_border_width(
+        dashboard,
+        0,
+        0
+    );
 
-        case PicoUI::Page::DISPLAY_SETTINGS:
-            showDisplaySettings();
-            break;
+    // --------------------------------------------------------
+    // WELCOME SECTION
+    // --------------------------------------------------------
 
-        case PicoUI::Page::SOUND:
-            showSound();
-            break;
+    lv_obj_t *welcome = lv_label_create(dashboard);
 
-        case PicoUI::Page::STORAGE:
-            showStorage();
-            break;
+    if (isOwnerMode()) {
+        lv_label_set_text(
+            welcome,
+            "Welcome to PICO"
+        );
+    } else {
+        lv_label_set_text(
+            welcome,
+            "Welcome"
+        );
+    }
 
-        case PicoUI::Page::FILE_MANAGER:
-            showFileManager();
-            break;
+    lv_obj_add_style(
+        welcome,
+        &styles.heading,
+        0
+    );
 
-        case PicoUI::Page::SECURITY:
-            showSecurity();
-            break;
+    // --------------------------------------------------------
+    // OWNER DASHBOARD
+    // --------------------------------------------------------
 
-        case PicoUI::Page::PRIVACY:
-            showPrivacy();
-            break;
+    if (isOwnerMode()) {
 
-        case PicoUI::Page::POWER:
-            showPower();
-            break;
+        createDashboardSectionTitle(
+            dashboard,
+            "Owner Applications"
+        );
 
-        case PicoUI::Page::SYSTEM:
-            showSystem();
-            break;
-
-        case PicoUI::Page::ABOUT:
-            showAbout();
-            break;
-
-        case PicoUI::Page::BLUETOOTH:
-            showConnectedDevices();
-            break;
-
-        // ----------------------------------------------------
-        // Applications requiring additional modules
-        // ----------------------------------------------------
-
-        case PicoUI::Page::AI_ASSISTANT:
-            showPlaceholder(
+        static const PicoDashboardItem ownerItems[] = {
+            {
                 "AI Assistant",
-                "AI voice and cloud assistant module is not connected yet."
-            );
-            break;
-
-        case PicoUI::Page::BROWSER:
-            showPlaceholder(
+                "Talk with PICO",
+                UIPage::AI_ASSISTANT
+            },
+            {
                 "Browser",
-                "Browser module requires an internet interface."
-            );
-            break;
-
-        case PicoUI::Page::GALLERY:
-            showPlaceholder(
-                "Gallery",
-                "Image gallery module is not connected yet."
-            );
-            break;
-
-        case PicoUI::Page::VIDEO_PLAYER:
-            showPlaceholder(
-                "Video Player",
-                "Video playback module requires compatible media decoding."
-            );
-            break;
-
-        case PicoUI::Page::MUSIC_PLAYER:
-            showPlaceholder(
-                "Music Player",
-                "Music playback requires compatible audio hardware."
-            );
-            break;
-
-        case PicoUI::Page::GAMES:
-            showPlaceholder(
-                "Games",
-                "Game launcher module is not connected yet."
-            );
-            break;
-
-        case PicoUI::Page::MODELS:
-            showPlaceholder(
+                "Browse the Internet",
+                UIPage::BROWSER
+            },
+            {
                 "3D Models",
-                "3D model viewer module is not connected yet."
-            );
-            break;
-
-        case PicoUI::Page::STUDY:
-            showPlaceholder(
+                "Explore 3D Models",
+                UIPage::MODELS_3D
+            },
+            {
+                "Games",
+                "Open Games",
+                UIPage::GAMES
+            },
+            {
+                "Code Studio",
+                "Create and manage code",
+                UIPage::CODE_STUDIO
+            },
+            {
+                "My Files",
+                "Manage SD Card files",
+                UIPage::FILE_MANAGER
+            },
+            {
                 "Study",
-                "Offline study library module is not connected yet."
+                "Learning and study materials",
+                UIPage::STUDY
+            },
+            {
+                "Media Player",
+                "Open media player",
+                UIPage::MEDIA_PLAYER
+            }
+        };
+
+        for (size_t i = 0;
+             i < sizeof(ownerItems) / sizeof(ownerItems[0]);
+             i++) {
+
+            createDashboardCard(
+                dashboard,
+                ownerItems[i]
             );
+        }
+
+    } else {
+
+        // ----------------------------------------------------
+        // PUBLIC DASHBOARD
+        // ----------------------------------------------------
+
+        createDashboardSectionTitle(
+            dashboard,
+            "Available Applications"
+        );
+
+        static const PicoDashboardItem publicItems[] = {
+            {
+                "YouTube",
+                "Watch videos",
+                UIPage::YOUTUBE
+            },
+            {
+                "Google",
+                "Search the Internet",
+                UIPage::GOOGLE
+            },
+            {
+                "My Files",
+                "Open public files",
+                UIPage::FILE_MANAGER
+            }
+        };
+
+        for (size_t i = 0;
+             i < sizeof(publicItems) / sizeof(publicItems[0]);
+             i++) {
+
+            createDashboardCard(
+                dashboard,
+                publicItems[i]
+            );
+        }
+    }
+}
+
+
+// ============================================================
+// END OF PART 7/10
+// ============================================================
+
+// ============================================================
+// PART 8/10
+// APPS & MULTIMEDIA UI
+// Browser, Google, YouTube, Gallery,
+// Video Player, Music Player, Phone Link
+// ============================================================
+
+static lv_obj_t *picoBrowserUrlInput = nullptr;
+
+
+// ------------------------------------------------------------
+// COMMON APP PAGE
+// ------------------------------------------------------------
+
+static lv_obj_t *createAppPage(
+    const char *titleText,
+    const char *descriptionText
+) {
+    if (ui.content == nullptr) {
+        return nullptr;
+    }
+
+    lv_obj_t *container =
+        createSettingsContainer(titleText);
+
+    if (container == nullptr) {
+        return nullptr;
+    }
+
+    lv_obj_t *description = lv_label_create(container);
+
+    lv_label_set_text(
+        description,
+        descriptionText
+    );
+
+    lv_label_set_long_mode(
+        description,
+        LV_LABEL_LONG_WRAP
+    );
+
+    lv_obj_set_width(
+        description,
+        LV_PCT(100)
+    );
+
+    lv_obj_add_style(
+        description,
+        &styles.body,
+        0
+    );
+
+    return container;
+}
+
+
+// ------------------------------------------------------------
+// APP INFORMATION LABEL
+// ------------------------------------------------------------
+
+static void createAppInformation(
+    lv_obj_t *parent,
+    const char *message
+) {
+    if (parent == nullptr) {
+        return;
+    }
+
+    lv_obj_t *label = lv_label_create(parent);
+
+    lv_label_set_text(
+        label,
+        message
+    );
+
+    lv_label_set_long_mode(
+        label,
+        LV_LABEL_LONG_WRAP
+    );
+
+    lv_obj_set_width(
+        label,
+        LV_PCT(100)
+    );
+
+    lv_obj_add_style(
+        label,
+        &styles.secondaryText,
+        0
+    );
+}
+
+
+// ------------------------------------------------------------
+// BROWSER PAGE
+// ------------------------------------------------------------
+
+void showBrowserPage() {
+    lv_obj_t *container = createAppPage(
+        "PICO Browser",
+        "Enter a website address."
+    );
+
+    if (container == nullptr) {
+        return;
+    }
+
+    picoBrowserUrlInput = lv_textarea_create(container);
+
+    lv_obj_set_width(
+        picoBrowserUrlInput,
+        LV_PCT(100)
+    );
+
+    lv_textarea_set_one_line(
+        picoBrowserUrlInput,
+        true
+    );
+
+    lv_textarea_set_placeholder_text(
+        picoBrowserUrlInput,
+        "https://example.com"
+    );
+
+    createAppInformation(
+        container,
+        "A full web rendering engine is not available in this UI."
+    );
+
+    createAppInformation(
+        container,
+        "Website browsing requires a compatible external browser or web-rendering component."
+    );
+}
+
+
+// ------------------------------------------------------------
+// GOOGLE PAGE
+// ------------------------------------------------------------
+
+void showGooglePage() {
+    lv_obj_t *container = createAppPage(
+        "Google Search",
+        "Google search access."
+    );
+
+    if (container == nullptr) {
+        return;
+    }
+
+    lv_obj_t *searchInput = lv_textarea_create(container);
+
+    lv_obj_set_width(
+        searchInput,
+        LV_PCT(100)
+    );
+
+    lv_textarea_set_one_line(
+        searchInput,
+        true
+    );
+
+    lv_textarea_set_placeholder_text(
+        searchInput,
+        "Search Google"
+    );
+
+    createAppInformation(
+        container,
+        "Search results require an internet-connected web component."
+    );
+}
+
+
+// ------------------------------------------------------------
+// YOUTUBE PAGE
+// ------------------------------------------------------------
+
+void showYouTubePage() {
+    lv_obj_t *container = createAppPage(
+        "YouTube",
+        "Video viewing on PICO."
+    );
+
+    if (container == nullptr) {
+        return;
+    }
+
+    createAppInformation(
+        container,
+        "YouTube playback requires a compatible video playback or web component."
+    );
+
+    createAppInformation(
+        container,
+        "The ESP32-S3 does not run the full Android YouTube application."
+    );
+
+    createAppInformation(
+        container,
+        "A compatible phone or external streaming solution can be integrated later."
+    );
+}
+
+
+// ------------------------------------------------------------
+// GALLERY PAGE
+// ------------------------------------------------------------
+
+void showGalleryPage() {
+    lv_obj_t *container = createAppPage(
+        "Gallery",
+        "Browse images stored on the microSD card."
+    );
+
+    if (container == nullptr) {
+        return;
+    }
+
+    if (!PicoStorage::isReady()) {
+        createAppInformation(
+            container,
+            "SD Card is not ready."
+        );
+
+        return;
+    }
+
+    createAppInformation(
+        container,
+        "Image listing and thumbnail rendering require the gallery file-browser integration."
+    );
+
+    createAppInformation(
+        container,
+        "Storage is available."
+    );
+}
+
+
+// ------------------------------------------------------------
+// VIDEO PLAYER PAGE
+// ------------------------------------------------------------
+
+void showVideoPlayerPage() {
+    lv_obj_t *container = createAppPage(
+        "Video Player",
+        "Play compatible video files."
+    );
+
+    if (container == nullptr) {
+        return;
+    }
+
+    if (!PicoStorage::isReady()) {
+        createAppInformation(
+            container,
+            "SD Card is not ready."
+        );
+
+        return;
+    }
+
+    createAppInformation(
+        container,
+        "Video decoding and playback are not implemented in this UI."
+    );
+
+    createAppInformation(
+        container,
+        "A compatible decoder and display pipeline are required."
+    );
+}
+
+
+// ------------------------------------------------------------
+// MUSIC PLAYER PAGE
+// ------------------------------------------------------------
+
+void showMusicPlayerPage() {
+    lv_obj_t *container = createAppPage(
+        "Music Player",
+        "Listen to supported audio files."
+    );
+
+    if (container == nullptr) {
+        return;
+    }
+
+    if (!PicoStorage::isReady()) {
+        createAppInformation(
+            container,
+            "SD Card is not ready."
+        );
+
+        return;
+    }
+
+    createAppInformation(
+        container,
+        "Audio playback requires a compatible audio driver and speaker."
+    );
+
+    createAppInformation(
+        container,
+        "Audio file listing and playback controls will be integrated with the audio module."
+    );
+}
+
+
+// ------------------------------------------------------------
+// MEDIA PLAYER PAGE
+// ------------------------------------------------------------
+
+void showMediaPlayerPage() {
+    lv_obj_t *container = createAppPage(
+        "Media Player",
+        "PICO multimedia center."
+    );
+
+    if (container == nullptr) {
+        return;
+    }
+
+    createAppInformation(
+        container,
+        "Choose the media section you want to use."
+    );
+
+    createAppInformation(
+        container,
+        "Gallery, Video Player and Music Player are separate application pages."
+    );
+}
+
+
+// ------------------------------------------------------------
+// PHONE LINK PAGE
+// ------------------------------------------------------------
+
+void showPhoneLinkPage() {
+    lv_obj_t *container = createAppPage(
+        "Phone Link",
+        "Connect PICO with a compatible phone."
+    );
+
+    if (container == nullptr) {
+        return;
+    }
+
+    createAppInformation(
+        container,
+        "Phone connection requires a separate communication protocol and companion-phone integration."
+    );
+
+    createAppInformation(
+        container,
+        "No phone connection is currently active."
+    );
+
+    createAppInformation(
+        container,
+        "Phone data and file access must require user permission."
+    );
+}
+
+
+// ============================================================
+// END OF PART 8/10
+// ============================================================
+
+// ============================================================
+// PART 9/10
+// GAMES, 3D MODELS, STUDY & NOTES
+// ============================================================
+
+
+// ------------------------------------------------------------
+// COMMON APPLICATION CONTAINER
+// ------------------------------------------------------------
+
+static lv_obj_t *createOwnerApplicationPage(
+    const char *titleText,
+    const char *descriptionText
+) {
+    if (!isOwnerMode()) {
+        showNotification(
+            "Access denied",
+            "Owner Mode required",
+            NOTIFICATION_WARNING
+        );
+        return nullptr;
+    }
+
+    lv_obj_t *container = createAppPage(
+        titleText,
+        descriptionText
+    );
+
+    return container;
+}
+
+
+// ------------------------------------------------------------
+// GAMES PAGE
+// ------------------------------------------------------------
+
+void showGamesPage() {
+    lv_obj_t *container = createOwnerApplicationPage(
+        "PICO Games",
+        "Games available on your device."
+    );
+
+    if (container == nullptr) {
+        return;
+    }
+
+    createAppInformation(
+        container,
+        "Game library"
+    );
+
+    createAppInformation(
+        container,
+        "2D games can be integrated using LVGL."
+    );
+
+    createAppInformation(
+        container,
+        "Lightweight 3D games require a suitable rendering engine and memory management."
+    );
+
+    createAppInformation(
+        container,
+        "Game projects can be stored on the microSD card."
+    );
+}
+
+
+// ------------------------------------------------------------
+// 3D MODELS PAGE
+// ------------------------------------------------------------
+
+void show3DModelsPage() {
+    lv_obj_t *container = createOwnerApplicationPage(
+        "3D Models",
+        "Explore and manage 3D models."
+    );
+
+    if (container == nullptr) {
+        return;
+    }
+
+    createAppInformation(
+        container,
+        "Model library"
+    );
+
+    createAppInformation(
+        container,
+        "3D model files can be stored on the microSD card."
+    );
+
+    createAppInformation(
+        container,
+        "A compatible 3D renderer is required for model preview."
+    );
+
+    createAppInformation(
+        container,
+        "Large models may exceed available ESP32-S3 memory."
+    );
+}
+
+
+// ------------------------------------------------------------
+// STUDY PAGE
+// ------------------------------------------------------------
+
+void showStudyPage() {
+    lv_obj_t *container = createOwnerApplicationPage(
+        "PICO Study",
+        "Study materials and learning resources."
+    );
+
+    if (container == nullptr) {
+        return;
+    }
+
+    if (!PicoStorage::isReady()) {
+        createAppInformation(
+            container,
+            "SD Card is not ready."
+        );
+
+        return;
+    }
+
+    createAppInformation(
+        container,
+        "Offline study materials can be stored on the microSD card."
+    );
+
+    createAppInformation(
+        container,
+        "Class 9 reference materials can be integrated here."
+    );
+
+    createAppInformation(
+        container,
+        "Offline question answering requires a compatible local knowledge system."
+    );
+}
+
+
+// ------------------------------------------------------------
+// NOTES PAGE
+// ------------------------------------------------------------
+
+static lv_obj_t *picoNotesTextarea = nullptr;
+
+static void notesSaveEvent(lv_event_t *event) {
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
+
+    if (!isOwnerMode()) {
+        showNotification(
+            "Access denied",
+            "Owner Mode required",
+            NOTIFICATION_WARNING
+        );
+        return;
+    }
+
+    if (!PicoStorage::isReady()) {
+        showNotification(
+            "Notes",
+            "SD Card is not ready",
+            NOTIFICATION_WARNING
+        );
+        return;
+    }
+
+    if (picoNotesTextarea == nullptr) {
+        return;
+    }
+
+    const char *noteText =
+        lv_textarea_get_text(picoNotesTextarea);
+
+    if (noteText == nullptr || strlen(noteText) == 0) {
+        showNotification(
+            "Notes",
+            "Note is empty",
+            NOTIFICATION_WARNING
+        );
+        return;
+    }
+
+    // Save notes to a fixed application file.
+    const bool saved = PicoStorage::writeTextFile(
+        "/PICO/notes.txt",
+        noteText
+    );
+
+    if (saved) {
+        showNotification(
+            "Notes",
+            "Note saved successfully",
+            NOTIFICATION_INFO
+        );
+    } else {
+        showNotification(
+            "Notes",
+            "Unable to save note",
+            NOTIFICATION_WARNING
+        );
+    }
+}
+
+void showNotesPage() {
+    lv_obj_t *container = createOwnerApplicationPage(
+        "PICO Notes",
+        "Create and save personal notes."
+    );
+
+    if (container == nullptr) {
+        return;
+    }
+
+    if (!PicoStorage::isReady()) {
+        createAppInformation(
+            container,
+            "SD Card is not ready."
+        );
+
+        return;
+    }
+
+    picoNotesTextarea = lv_textarea_create(container);
+
+    lv_obj_set_width(
+        picoNotesTextarea,
+        LV_PCT(100)
+    );
+
+    lv_obj_set_height(
+        picoNotesTextarea,
+        180
+    );
+
+    lv_textarea_set_placeholder_text(
+        picoNotesTextarea,
+        "Write your note here..."
+    );
+
+    lv_textarea_set_text(
+        picoNotesTextarea,
+        ""
+    );
+
+    lv_textarea_set_max_length(
+        picoNotesTextarea,
+        4000
+    );
+
+    lv_obj_t *saveButton = lv_button_create(container);
+
+    lv_obj_set_width(
+        saveButton,
+        LV_PCT(100)
+    );
+
+    lv_obj_set_height(
+        saveButton,
+        46
+    );
+
+    lv_obj_add_style(
+        saveButton,
+        &styles.primaryButton,
+        0
+    );
+
+    lv_obj_t *saveLabel = lv_label_create(saveButton);
+
+    lv_label_set_text(
+        saveLabel,
+        "Save Note"
+    );
+
+    lv_obj_center(saveLabel);
+
+    lv_obj_add_event_cb(
+        saveButton,
+        notesSaveEvent,
+        LV_EVENT_CLICKED,
+        nullptr
+    );
+}
+
+
+// ============================================================
+// END OF PART 9/10
+// ============================================================
+
+// ============================================================
+// PART 10/10
+// PICO UI INTEGRATION & FINAL INITIALIZATION
+// ============================================================
+
+
+// ------------------------------------------------------------
+// PAGE ROUTER
+// ------------------------------------------------------------
+
+static void renderCurrentPage() {
+    clearContent();
+
+    switch (systemState.currentPage) {
+
+        case UIPage::HOME:
+            createHomeScreen();
             break;
 
-        case PicoUI::Page::NOTES:
-            showPlaceholder(
-                "Notes",
-                "Notes storage module is not connected yet."
-            );
+        case UIPage::SETTINGS:
+            showSettingsPage();
             break;
 
-        case PicoUI::Page::CALCULATOR:
-            showPlaceholder(
-                "Calculator",
-                "Calculator application is not connected yet."
-            );
+        case UIPage::DISPLAY_SETTINGS:
+            showDisplaySettingsPage();
             break;
 
-        case PicoUI::Page::CALENDAR:
-            showPlaceholder(
-                "Calendar",
-                "Calendar module is not connected yet."
-            );
+        case UIPage::SOUND_SETTINGS:
+            showSoundSettingsPage();
             break;
 
-        case PicoUI::Page::CLOCK:
-            showPlaceholder(
-                "Clock",
-                "Clock application is not connected yet."
-            );
+        case UIPage::SYSTEM_SETTINGS:
+            showSystemSettingsPage();
             break;
 
-        case PicoUI::Page::WEATHER:
-            showPlaceholder(
-                "Weather",
-                "Weather information requires an internet connection."
-            );
+        case UIPage::WIFI:
+            showWiFiPage();
             break;
 
-        case PicoUI::Page::PHONE_LINK:
-            showPlaceholder(
-                "Phone Link",
-                "Phone connection module is not connected yet."
-            );
+        case UIPage::WIFI_SCAN:
+            showWiFiScanPage();
             break;
 
-        case PicoUI::Page::APPS:
-            showPlaceholder(
-                "Applications",
-                "Application manager is not connected yet."
-            );
+        case UIPage::FILE_MANAGER:
+            showFileManagerPage();
+            break;
+
+        case UIPage::STORAGE_INFO:
+            showStoragePage();
+            break;
+
+        case UIPage::BROWSER:
+            showBrowserPage();
+            break;
+
+        case UIPage::GOOGLE:
+            showGooglePage();
+            break;
+
+        case UIPage::YOUTUBE:
+            showYouTubePage();
+            break;
+
+        case UIPage::GALLERY:
+            showGalleryPage();
+            break;
+
+        case UIPage::VIDEO_PLAYER:
+            showVideoPlayerPage();
+            break;
+
+        case UIPage::MUSIC_PLAYER:
+            showMusicPlayerPage();
+            break;
+
+        case UIPage::MEDIA_PLAYER:
+            showMediaPlayerPage();
+            break;
+
+        case UIPage::PHONE_LINK:
+            showPhoneLinkPage();
+            break;
+
+        case UIPage::GAMES:
+            showGamesPage();
+            break;
+
+        case UIPage::MODELS_3D:
+            show3DModelsPage();
+            break;
+
+        case UIPage::STUDY:
+            showStudyPage();
+            break;
+
+        case UIPage::NOTES:
+            showNotesPage();
             break;
 
         default:
-            picoActivePage = PicoUI::Page::HOME;
-            showHome();
+            createHomeScreen();
+            systemState.currentPage = UIPage::HOME;
             break;
     }
+
+    updatePageHeader();
 }
 
+
 // ------------------------------------------------------------
-// Placeholder page
+// NAVIGATION INTEGRATION
 // ------------------------------------------------------------
 
-static void showPlaceholder(
-    const char *title,
-    const char *description
-) {
-    lv_obj_t *page = makeScrollPage(title);
-
-    if (page == nullptr) return;
-
-    lv_obj_t *card = makeCard(page);
-
-    makeLabel(
-        card,
-        title,
-        21,
-        C_TEXT
-    );
-
-    makeLabel(
-        card,
-        description,
-        14,
-        C_MUTED
-    );
-
-    makeLabel(
-        card,
-        "This application will be activated when its required module is integrated.",
-        13,
-        C_MUTED
-    );
-
-    makeButton(
-        page,
-        "Back to Home",
-        C_BLUE,
-        [](lv_event_t *event) {
-            (void)event;
-            navigateTo(PicoUI::Page::HOME);
-        }
-    );
+static void refreshCurrentPage() {
+    renderCurrentPage();
 }
 
-// ------------------------------------------------------------
-// Main navigation function
-// ------------------------------------------------------------
-
-static void navigateTo(PicoUI::Page page) {
-
-    if (!picoUIInitialized && page != PicoUI::Page::HOME) {
+static void updateNavigationState() {
+    if (ui.content == nullptr) {
         return;
     }
 
-    picoPreviousPage = picoActivePage;
-    picoActivePage = page;
-
-    showCurrentPage();
+    if (!checkModePageAccess(systemState.currentPage)) {
+        systemState.currentPage = UIPage::HOME;
+        navigationState.count = 0;
+        navigationState.currentIndex = 0;
+        renderCurrentPage();
+    }
 }
 
+
 // ------------------------------------------------------------
-// Back navigation
+// FOOTER EVENT HANDLING
 // ------------------------------------------------------------
 
-static void goBackInternal() {
+static void footerSettingsEvent(lv_event_t *event) {
+    if (lv_event_get_code(event) == LV_EVENT_CLICKED) {
+        navigateTo(UIPage::SETTINGS);
+    }
+}
 
-    if (picoActivePage == PicoUI::Page::HOME) {
+static void footerWiFiEvent(lv_event_t *event) {
+    if (lv_event_get_code(event) == LV_EVENT_CLICKED) {
+        navigateTo(UIPage::WIFI);
+    }
+}
+
+static void footerPowerEvent(lv_event_t *event) {
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
         return;
     }
 
-    if (picoActivePage == PicoUI::Page::FILE_MANAGER ||
-        picoActivePage == PicoUI::Page::NETWORK ||
-        picoActivePage == PicoUI::Page::SETTINGS ||
-        picoActivePage == PicoUI::Page::AI_ASSISTANT ||
-        picoActivePage == PicoUI::Page::BROWSER ||
-        picoActivePage == PicoUI::Page::GAMES ||
-        picoActivePage == PicoUI::Page::MODELS ||
-        picoActivePage == PicoUI::Page::STUDY ||
-        picoActivePage == PicoUI::Page::GALLERY ||
-        picoActivePage == PicoUI::Page::VIDEO_PLAYER ||
-        picoActivePage == PicoUI::Page::MUSIC_PLAYER) {
-
-        navigateTo(PicoUI::Page::HOME);
-        return;
-    }
-
-    navigateTo(PicoUI::Page::SETTINGS);
+    showNotification(
+        "PICO",
+        "Use the physical power button to power off.",
+        NOTIFICATION_INFO
+    );
 }
 
+
 // ------------------------------------------------------------
-// Public PICO UI API
+// FOOTER CALLBACK REGISTRATION
 // ------------------------------------------------------------
+
+static void registerFooterEvents() {
+    if (ui.settingsButton != nullptr) {
+        lv_obj_add_event_cb(
+            ui.settingsButton,
+            footerSettingsEvent,
+            LV_EVENT_CLICKED,
+            nullptr
+        );
+    }
+
+    if (ui.wifiButton != nullptr) {
+        lv_obj_add_event_cb(
+            ui.wifiButton,
+            footerWiFiEvent,
+            LV_EVENT_CLICKED,
+            nullptr
+        );
+    }
+
+    if (ui.powerButton != nullptr) {
+        lv_obj_add_event_cb(
+            ui.powerButton,
+            footerPowerEvent,
+            LV_EVENT_CLICKED,
+            nullptr
+        );
+    }
+}
+
+
+// ------------------------------------------------------------
+// UI STATUS UPDATE
+// ------------------------------------------------------------
+
+static void updateUIStatus() {
+    updateSystemStatus();
+
+    if (ui.statusLabel != nullptr) {
+        lv_label_set_text(
+            ui.statusLabel,
+            systemState.statusText.c_str()
+        );
+    }
+}
+
+
+// ------------------------------------------------------------
+// UI CLOCK UPDATE
+// ------------------------------------------------------------
+
+static void updateUIClock() {
+    updateClock();
+
+    if (ui.clockLabel != nullptr) {
+        lv_label_set_text(
+            ui.clockLabel,
+            systemState.clockText.c_str()
+        );
+    }
+
+    if (ui.dateLabel != nullptr) {
+        lv_label_set_text(
+            ui.dateLabel,
+            systemState.dateText.c_str()
+        );
+    }
+}
+
+
+// ------------------------------------------------------------
+// UI INITIALIZATION
+// ------------------------------------------------------------
+
+static bool initializePicoUI() {
+
+    initializeUIState();
+
+    initializeUIStyles();
+
+    initializeDisplayObjects();
+
+    if (!displayInitialized) {
+        return false;
+    }
+
+    initializeTouchInput();
+
+    systemState.touchReady = touchInitialized;
+
+    registerFooterEvents();
+
+    systemState.currentPage = UIPage::HOME;
+    systemState.previousPage = UIPage::HOME;
+
+    navigationState.count = 0;
+    navigationState.currentIndex = 0;
+
+    addNavigationHistory(UIPage::HOME);
+
+    renderCurrentPage();
+
+    updateUIClock();
+
+    updateUIStatus();
+
+    uiInitialized = true;
+
+    return true;
+}
+
+
+// ============================================================
+// PICO UI PUBLIC API
+// ============================================================
 
 namespace PicoUI {
 
-// ------------------------------------------------------------
-// Initialize
-// ------------------------------------------------------------
+bool begin() {
 
-void begin() {
-
-    if (picoUIInitialized) {
-        return;
+    if (uiInitialized) {
+        return true;
     }
 
-    // Display and LVGL initialization must be completed
-    // by the display initialization code in this file.
+    const bool initialized = initializePicoUI();
 
-    picoActiveMode = Mode::OWNER;
-    picoActivePage = Page::HOME;
+    if (!initialized) {
+        return false;
+    }
 
-    picoOwnerMode = true;
+    showNotification(
+        "PICO",
+        "PICO interface initialized.",
+        NOTIFICATION_INFO
+    );
 
-    lastWiFiUIUpdate = millis();
-    lastStorageUIUpdate = millis();
-
-    picoUIInitialized = true;
-
-    showHome();
-
-    Serial.println("[PICO UI] Initialized.");
+    return true;
 }
 
-// ------------------------------------------------------------
-// Update
-// ------------------------------------------------------------
 
 void update() {
 
-    if (!picoUIInitialized) {
+    if (!uiInitialized) {
         return;
     }
 
-    uint32_t now = millis();
+    const uint32_t now = millis();
 
-    // Wi-Fi UI status refresh
-    if (now - lastWiFiUIUpdate >= WIFI_UPDATE_INTERVAL) {
-
-        lastWiFiUIUpdate = now;
-
-        updateWiFiStatus();
-
-        if (picoActivePage == Page::NETWORK ||
-            picoActivePage == Page::BLUETOOTH) {
-
-            updateSignalAnalysis();
-        }
+    if (now - lastClockUpdate >= PICO_CLOCK_UPDATE_INTERVAL) {
+        lastClockUpdate = now;
+        updateUIClock();
     }
 
-    // Storage status refresh
-    if (now - lastStorageUIUpdate >= STORAGE_UPDATE_INTERVAL) {
+    if (now - lastUIUpdate >= PICO_UI_UPDATE_INTERVAL) {
+        lastUIUpdate = now;
 
-        lastStorageUIUpdate = now;
+        updateNavigationState();
 
-        if (picoActivePage == Page::STORAGE) {
-            updateStorageInformation();
-        }
+        updateUIStatus();
     }
 
-    // Complete pending Wi-Fi connection and save credentials.
-    if (pendingWiFiConnection &&
-        WiFiManagerPico::isConnected()) {
+    if (now - lastNotificationUpdate >=
+        PICO_NOTIFICATION_UPDATE_INTERVAL) {
 
-        pendingWiFiConnection = false;
+        lastNotificationUpdate = now;
 
-        if (pendingWiFiSave) {
-
-            WiFiManagerPico::saveNetwork(
-                selectedSSID.c_str(),
-                pendingWiFiPassword.c_str()
-            );
-
-            pendingWiFiSave = false;
-        }
-
-        updateWiFiStatus();
-        updateSavedNetworkList();
+        updateNotifications();
     }
-
-    // LVGL event and rendering handler.
-    lv_timer_handler();
-}
-
-// ------------------------------------------------------------
-// Change operating mode
-// ------------------------------------------------------------
-
-void setMode(Mode mode) {
-
-    picoActiveMode = mode;
-
-    picoOwnerMode = (mode == Mode::OWNER);
-
-    showHome();
-
-    Serial.println(
-        picoOwnerMode
-            ? "[PICO] Owner Mode"
-            : "[PICO] Public Mode"
-    );
-}
-
-// ------------------------------------------------------------
-// Get current mode
-// ------------------------------------------------------------
-
-Mode getMode() {
-    return picoActiveMode;
-}
-
-// ------------------------------------------------------------
-// Open page
-// ------------------------------------------------------------
-
-void openPage(Page page) {
-    navigateTo(page);
-}
-
-// ------------------------------------------------------------
-// Get current page
-// ------------------------------------------------------------
-
-Page getCurrentPage() {
-    return picoActivePage;
-}
-
-// ------------------------------------------------------------
-// Go to home
-// ------------------------------------------------------------
-
-void goHome() {
-    navigateTo(Page::HOME);
-}
-
-// ------------------------------------------------------------
-// Go back
-// ------------------------------------------------------------
-
-void goBack() {
-    goBackInternal();
 }
 
 } // namespace PicoUI
+
+
+// ------------------------------------------------------------
+// CLOSE ANONYMOUS NAMESPACE
+// ------------------------------------------------------------
+
+} // namespace
+
+
+// ============================================================
+// END OF PART 10/10
+// ============================================================
