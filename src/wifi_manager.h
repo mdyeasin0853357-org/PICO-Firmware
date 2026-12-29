@@ -1,52 +1,77 @@
+
 #pragma once
 
 #include <Arduino.h>
 
 namespace WiFiManagerPico {
 
-  void begin();
-  void update();
+struct NetworkInfo {
+    String ssid;
+    int rssi;
+    bool secure;
+};
 
-  // Wi-Fi power
-  void setEnabled(bool enabled);
-  bool isEnabled();
+struct ClientInfo {
+    uint8_t mac[6];
+    int rssi;
+    uint16_t aid;
+};
 
-  // Scanning
-  int scan();
-  int getNetworkCount();
-  String getNetworkSSID(int index);
-  int getNetworkRSSI(int index);
-  bool isNetworkSecure(int index);
+void begin();
+void update();
 
-  // Connection
-  bool connect(const char* ssid, const char* password);
-  void disconnect();
+void setEnabled(bool enabled);
+bool isEnabled();
 
-  bool isConnected();
-  bool isConnecting();
-  String getSSID();
-  String getIP();
-  int getRSSI();
+int scan();
+int getNetworkCount();
+String getNetworkSSID(int index);
+int getNetworkRSSI(int index);
+bool isNetworkSecure(int index);
 
-  // Hotspot
-  bool startHotspot(
+bool connect(const char* ssid, const char* password);
+void disconnect();
+
+bool isConnected();
+bool isConnecting();
+String getSSID();
+String getIP();
+int getRSSI();
+
+bool saveNetwork(const char* ssid, const char* password);
+bool removeSavedNetwork(const char* ssid);
+int getSavedNetworkCount();
+String getSavedNetworkSSID(int index);
+bool connectSavedNetwork(int index);
+void clearSavedNetworks();
+
+bool startHotspot(const char* ssid, const char* password);
+void stopHotspot();
+bool isHotspotActive();
+
+String getHotspotIP();
+int getHotspotClientCount();
+
+bool startRepeater(
+    const char* upstreamSSID,
+    const char* upstreamPassword,
+    const char* hotspotSSID,
+    const char* hotspotPassword
+);
+
+void stopRepeater();
+bool isRepeaterEnabled();
+bool isRepeaterConnected();
+bool isInternetSharingActive();
+
+int getClientCount();
+bool getClientInfo(int index, ClientInfo& info);
+
+bool setHotspotConfig(
     const char* ssid,
     const char* password
-  );
+);
 
-  void stopHotspot();
-  bool isHotspotActive();
-
-  // Saved Wi-Fi networks
-  bool saveNetwork(const char* ssid, const char* password);
-  bool removeSavedNetwork(const char* ssid);
-  int getSavedNetworkCount();
-  String getSavedNetworkSSID(int index);
-  bool connectSavedNetwork(int index);
-  void clearSavedNetworks();
-
-  // Hotspot information
-  int getHotspotClientCount();
-  String getHotspotIP();
+String getHotspotSSID();
 
 }
