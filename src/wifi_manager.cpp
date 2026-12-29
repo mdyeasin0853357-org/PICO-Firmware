@@ -4,6 +4,8 @@
 #include <WiFi.h>
 #include <Preferences.h>
 #include <esp_wifi.h>
+#include <cstring>
+#include <cstdio>
 
 #include "lwip/lwip_napt.h"
 #include "lwip/app/dhcpserver.h"
