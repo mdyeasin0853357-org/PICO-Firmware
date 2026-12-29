@@ -1217,6 +1217,104 @@ static void showWiFi() {
 
     lv_label_set_text(connectLabel, "Connect");
     lv_obj_center(connectLabel);
+    // ADVANCED WI-FI SECTION
+
+    lv_obj_t* advancedTitle = lv_label_create(scroll);
+    lv_label_set_text(advancedTitle, "Advanced Wi-Fi");
+    styleLabel(advancedTitle, PICO_TEXT);
+
+    advancedWiFiStatusLabel = lv_label_create(scroll);
+
+    String advancedStatus =
+        String("Hotspot: ") +
+        (WiFiManagerPico::isHotspotActive() ? "ON" : "OFF") +
+        "\nRepeater: " +
+        (WiFiManagerPico::isRepeaterEnabled() ? "ON" : "OFF") +
+        "\nInternet Sharing: " +
+        (WiFiManagerPico::isInternetSharingActive() ? "ON" : "OFF");
+
+    lv_label_set_text(
+        advancedWiFiStatusLabel,
+        advancedStatus.c_str()
+    );
+    styleLabel(advancedWiFiStatusLabel, PICO_BLUE);
+
+    lv_obj_t* hotspotButton = lv_btn_create(scroll);
+    lv_obj_set_width(hotspotButton, LV_PCT(100));
+    lv_obj_set_height(hotspotButton, 44);
+    lv_obj_set_style_bg_color(hotspotButton, PICO_PURPLE, 0);
+
+    lv_obj_add_event_cb(
+        hotspotButton,
+        hotspotToggleEvent,
+        LV_EVENT_CLICKED,
+        nullptr
+    );
+
+    lv_obj_t* hotspotLabel = lv_label_create(hotspotButton);
+    lv_label_set_text(hotspotLabel, "Toggle PICO Hotspot");
+    styleLabel(hotspotLabel, PICO_WHITE);
+    lv_obj_center(hotspotLabel);
+
+    lv_obj_t* repeaterTitle = lv_label_create(scroll);
+    lv_label_set_text(repeaterTitle, "Wi-Fi Repeater");
+    styleLabel(repeaterTitle, PICO_TEXT);
+
+    lv_obj_t* repeaterPassword = lv_textarea_create(scroll);
+    lv_obj_set_width(repeaterPassword, LV_PCT(100));
+    lv_textarea_set_one_line(repeaterPassword, true);
+    lv_textarea_set_password_mode(repeaterPassword, true);
+    lv_textarea_set_placeholder_text(
+        repeaterPassword,
+        "Selected Wi-Fi password"
+    );
+
+    lv_obj_t* repeaterButton = lv_btn_create(scroll);
+    lv_obj_set_width(repeaterButton, LV_PCT(100));
+    lv_obj_set_height(repeaterButton, 44);
+
+    lv_obj_add_event_cb(
+        repeaterButton,
+        repeaterStartEvent,
+        LV_EVENT_CLICKED,
+        repeaterPassword
+    );
+
+    lv_obj_t* repeaterLabel = lv_label_create(repeaterButton);
+    lv_label_set_text(
+        repeaterLabel,
+        "Start Repeater with Selected Network"
+    );
+    styleLabel(repeaterLabel, PICO_WHITE);
+    lv_obj_center(repeaterLabel);
+
+    lv_obj_t* clientsTitle = lv_label_create(scroll);
+    lv_label_set_text(clientsTitle, "Connected Devices");
+    styleLabel(clientsTitle, PICO_TEXT);
+
+    connectedDevicesLabel = lv_label_create(scroll);
+    styleLabel(connectedDevicesLabel, PICO_MUTED);
+    lv_label_set_text(
+        connectedDevicesLabel,
+        "Press Refresh to view connected devices"
+    );
+
+    lv_obj_t* refreshButton = lv_btn_create(scroll);
+    lv_obj_set_width(refreshButton, LV_PCT(100));
+    lv_obj_set_height(refreshButton, 44);
+
+    lv_obj_add_event_cb(
+        refreshButton,
+        refreshClientsEvent,
+        LV_EVENT_CLICKED,
+        nullptr
+    );
+
+    lv_obj_t* refreshLabel = lv_label_create(refreshButton);
+    lv_label_set_text(refreshLabel, "Refresh Device List");
+    styleLabel(refreshLabel, PICO_WHITE);
+    lv_obj_center(refreshLabel);
+
 }
 
 static void updateNetworkList() {
