@@ -1,20 +1,19 @@
-
 #pragma once
 
 #include <Arduino.h>
+#include <stdint.h>
 
 namespace WiFiManagerPico {
 
-struct NetworkInfo {
-    String ssid;
-    int rssi;
-    bool secure;
-};
-
 struct ClientInfo {
     uint8_t mac[6];
-    int rssi;
-    uint16_t aid;
+    int8_t rssi;
+};
+
+struct NetworkInfo {
+    String ssid;
+    int32_t rssi;
+    bool secure;
 };
 
 void begin();
@@ -34,22 +33,36 @@ void disconnect();
 
 bool isConnected();
 bool isConnecting();
+
 String getSSID();
 String getIP();
 int getRSSI();
 
 bool saveNetwork(const char* ssid, const char* password);
 bool removeSavedNetwork(const char* ssid);
+
 int getSavedNetworkCount();
 String getSavedNetworkSSID(int index);
+
 bool connectSavedNetwork(int index);
 void clearSavedNetworks();
 
-bool startHotspot(const char* ssid, const char* password);
+bool startHotspot(
+    const char* ssid,
+    const char* password
+);
+
 void stopHotspot();
 bool isHotspotActive();
 
+bool setHotspotConfig(
+    const char* ssid,
+    const char* password
+);
+
+String getHotspotSSID();
 String getHotspotIP();
+
 int getHotspotClientCount();
 
 bool startRepeater(
@@ -60,18 +73,16 @@ bool startRepeater(
 );
 
 void stopRepeater();
+
 bool isRepeaterEnabled();
 bool isRepeaterConnected();
 bool isInternetSharingActive();
 
 int getClientCount();
-bool getClientInfo(int index, ClientInfo& info);
 
-bool setHotspotConfig(
-    const char* ssid,
-    const char* password
+bool getClientInfo(
+    int index,
+    ClientInfo& info
 );
-
-String getHotspotSSID();
 
 }
