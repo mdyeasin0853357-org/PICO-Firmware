@@ -2077,63 +2077,64 @@ void configurePicoTime() {
 // 5. UPDATE LOCAL TIME AND DATE
 // ------------------------------------------------------------
 
+
 void updateClock() {
 
     // Configure NTP when Wi-Fi is connected.
     if (WiFi.status() == WL_CONNECTED) {
-
         configurePicoTime();
-
     } else {
-
         picoNtpConfigured = false;
     }
 
     struct tm timeInfo = {};
 
-    // Read local time without blocking the UI for long.
+    // Read local time with a short timeout.
     bool validTime = getLocalTime(&timeInfo, 10);
 
-    // Reject an invalid/uninitialized system clock.
+    // Accept only a valid and initialized system clock.
     if (validTime && timeInfo.tm_year >= 124) {
 
-        char timeBuffer[sizeof(systemState.timeText)];
-        char dateBuffer[sizeof(systemState.dateText)];
+        char timeBuffer[sizeof(systemState.timeText)] = {};
+        char dateBuffer[sizeof(systemState.dateText)] = {};
 
-        // 12-hour clock with AM/PM.
-        strftime(
+        size_t timeLength = strftime(
             timeBuffer,
             sizeof(timeBuffer),
             "%I:%M %p",
             &timeInfo
         );
 
-        // Bangladesh local date.
-        strftime(
+        size_t dateLength = strftime(
             dateBuffer,
             sizeof(dateBuffer),
             "%d %B %Y",
             &timeInfo
         );
 
-        // Copy into the actual character-array fields.
-        snprintf(
-            systemState.timeText,
-            sizeof(systemState.timeText),
-            "%s",
-            timeBuffer
-        );
+        // Update system time only when both conversions succeed.
+        if (timeLength > 0 && dateLength > 0) {
 
-        snprintf(
-            systemState.dateText,
-            sizeof(systemState.dateText),
-            "%s",
-            dateBuffer
-        );
+            snprintf(
+                systemState.timeText,
+                sizeof(systemState.timeText),
+                "%s",
+                timeBuffer
+            );
 
-        picoTimeAvailable = true;
+            snprintf(
+                systemState.dateText,
+                sizeof(systemState.dateText),
+                "%s",
+                dateBuffer
+            );
 
-    } else if (!picoTimeAvailable) {
+            picoTimeAvailable = true;
+        }
+    }
+
+    // Show fallback text until the first valid time is available.
+    if (!picoTimeAvailable) {
 
         snprintf(
             systemState.timeText,
@@ -2150,25 +2151,22 @@ void updateClock() {
         );
     }
 
-    // Update clock display.
+    // Update clock label.
     if (ui.clockLabel != nullptr) {
-
         lv_label_set_text(
             ui.clockLabel,
             systemState.timeText
         );
     }
 
-    // Update date display.
+    // Update date label.
     if (ui.dateLabel != nullptr) {
-
         lv_label_set_text(
             ui.dateLabel,
             systemState.dateText
         );
     }
 }
-
 
 // ------------------------------------------------------------
 // 6. COMPLETE STATUS UPDATE
