@@ -2940,3 +2940,1997 @@ void showSystemSettingsPage() {
 // ============================================================
 // END OF CORRECTED PART 5/10
 // ============================================================
+// ============================================================
+// PART 6-A/4
+// WIFI CORE & MAIN WIFI PAGE
+// ============================================================
+
+// ------------------------------------------------------------
+// WIFI UI OBJECTS
+// ------------------------------------------------------------
+
+static lv_obj_t *picoWiFiStatusLabel = nullptr;
+static lv_obj_t *picoWiFiSSIDInput = nullptr;
+static lv_obj_t *picoWiFiPasswordInput = nullptr;
+static lv_obj_t *picoWiFiScanContainer = nullptr;
+
+static lv_obj_t *picoHotspotSSIDInput = nullptr;
+static lv_obj_t *picoHotspotPasswordInput = nullptr;
+
+static lv_obj_t *picoRepeaterSSIDInput = nullptr;
+static lv_obj_t *picoRepeaterPasswordInput = nullptr;
+static lv_obj_t *picoRepeaterHotspotSSIDInput = nullptr;
+static lv_obj_t *picoRepeaterHotspotPasswordInput = nullptr;
+
+static lv_obj_t *picoWiFiClientsContainer = nullptr;
+
+
+// ------------------------------------------------------------
+// WIFI STATUS TEXT
+// ------------------------------------------------------------
+
+static String getWiFiStatusText() {
+
+    if (!WiFiManagerPico::isEnabled()) {
+        return "Disabled";
+    }
+
+    if (WiFiManagerPico::isRepeaterEnabled()) {
+
+        if (WiFiManagerPico::isRepeaterConnected()) {
+            return "Repeater Connected";
+        }
+
+        return "Repeater Connecting...";
+    }
+
+    if (WiFiManagerPico::isConnected()) {
+        return "Connected";
+    }
+
+    if (WiFiManagerPico::isConnecting()) {
+        return "Connecting...";
+    }
+
+    return "Disconnected";
+}
+
+
+// ------------------------------------------------------------
+// WIFI STATUS DISPLAY
+// ------------------------------------------------------------
+
+static void updateWiFiStatusLabel() {
+
+    if (picoWiFiStatusLabel == nullptr) {
+        return;
+    }
+
+    String statusText = getWiFiStatusText();
+
+    if (WiFiManagerPico::isConnected()) {
+
+        statusText += "\nSSID: ";
+        statusText += WiFiManagerPico::getSSID();
+
+        statusText += "\nIP: ";
+        statusText += WiFiManagerPico::getIP();
+
+        statusText += "\nSignal: ";
+        statusText += String(
+            WiFiManagerPico::getRSSI()
+        );
+
+        statusText += " dBm";
+    }
+
+    if (WiFiManagerPico::isHotspotActive()) {
+
+        statusText += "\n\nHotspot: Active";
+
+        statusText += "\nSSID: ";
+        statusText += WiFiManagerPico::getHotspotSSID();
+
+        statusText += "\nIP: ";
+        statusText += WiFiManagerPico::getHotspotIP();
+
+        statusText += "\nDevices: ";
+        statusText += String(
+            WiFiManagerPico::getHotspotClientCount()
+        );
+    }
+
+    if (WiFiManagerPico::isRepeaterEnabled()) {
+
+        statusText += "\nInternet Sharing: ";
+
+        statusText +=
+            WiFiManagerPico::isInternetSharingActive()
+            ? "Active"
+            : "Not Active";
+    }
+
+    lv_label_set_text(
+        picoWiFiStatusLabel,
+        statusText.c_str()
+    );
+}
+
+
+// ------------------------------------------------------------
+// WIFI BUTTON CREATOR
+// ------------------------------------------------------------
+
+static lv_obj_t *createWiFiButton(
+    lv_obj_t *parent,
+    const char *buttonText,
+    lv_event_cb_t callback
+) {
+
+    if (parent == nullptr) {
+        return nullptr;
+    }
+
+    lv_obj_t *button = lv_button_create(parent);
+
+    lv_obj_set_width(
+        button,
+        LV_PCT(100)
+    );
+
+    lv_obj_set_height(
+        button,
+        46
+    );
+
+    lv_obj_add_style(
+        button,
+        &styles.secondaryButton,
+        0
+    );
+
+    lv_obj_t *label = lv_label_create(button);
+
+    lv_label_set_text(
+        label,
+        buttonText
+    );
+
+    lv_obj_center(label);
+
+    if (callback != nullptr) {
+
+        lv_obj_add_event_cb(
+            button,
+            callback,
+            LV_EVENT_CLICKED,
+            nullptr
+        );
+    }
+
+    return button;
+}
+
+
+// ------------------------------------------------------------
+// WIFI ENABLE / DISABLE
+// ------------------------------------------------------------
+
+static void wifiToggleEvent(lv_event_t *event) {
+
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
+
+    bool currentlyEnabled =
+        WiFiManagerPico::isEnabled();
+
+    WiFiManagerPico::setEnabled(
+        !currentlyEnabled
+    );
+
+    updateWiFiStatusLabel();
+
+    showNotification(
+        "WiFi",
+        currentlyEnabled
+            ? "WiFi disabled"
+            : "WiFi enabled",
+        NOTIFICATION_INFO
+    );
+}
+
+
+// ------------------------------------------------------------
+// WIFI PAGE NAVIGATION
+// ------------------------------------------------------------
+
+static void wifiScanButtonEvent(lv_event_t *event) {
+
+    if (lv_event_get_code(event) == LV_EVENT_CLICKED) {
+        navigateTo(UIPage::WIFI_SCAN);
+    }
+}
+
+static void wifiConnectButtonEvent(lv_event_t *event) {
+
+    if (lv_event_get_code(event) == LV_EVENT_CLICKED) {
+        navigateTo(UIPage::WIFI_CONNECT);
+    }
+}
+
+static void wifiHotspotButtonEvent(lv_event_t *event) {
+
+    if (lv_event_get_code(event) == LV_EVENT_CLICKED) {
+        navigateTo(UIPage::WIFI_HOTSPOT);
+    }
+}
+
+static void wifiRepeaterButtonEvent(lv_event_t *event) {
+
+    if (lv_event_get_code(event) == LV_EVENT_CLICKED) {
+        navigateTo(UIPage::WIFI_REPEATER);
+    }
+}
+
+static void wifiClientsButtonEvent(lv_event_t *event) {
+
+    if (lv_event_get_code(event) == LV_EVENT_CLICKED) {
+        navigateTo(UIPage::WIFI_CLIENTS);
+    }
+}
+
+
+// ------------------------------------------------------------
+// WIFI DISCONNECT
+// ------------------------------------------------------------
+
+static void wifiDisconnectButtonEvent(lv_event_t *event) {
+
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
+
+    WiFiManagerPico::disconnect();
+
+    updateWiFiStatusLabel();
+
+    showNotification(
+        "WiFi",
+        "Disconnect requested",
+        NOTIFICATION_INFO
+    );
+}
+
+
+// ------------------------------------------------------------
+// MAIN WIFI PAGE
+// ------------------------------------------------------------
+
+void showWiFiPage() {
+
+    lv_obj_t *container =
+        createSettingsContainer("WiFi Settings");
+
+    if (container == nullptr) {
+        return;
+    }
+
+    // Status
+
+    picoWiFiStatusLabel =
+        lv_label_create(container);
+
+    lv_obj_set_width(
+        picoWiFiStatusLabel,
+        LV_PCT(100)
+    );
+
+    lv_label_set_long_mode(
+        picoWiFiStatusLabel,
+        LV_LABEL_LONG_WRAP
+    );
+
+    lv_obj_add_style(
+        picoWiFiStatusLabel,
+        &styles.body,
+        0
+    );
+
+    updateWiFiStatusLabel();
+
+    // Enable / Disable
+
+    createWiFiButton(
+        container,
+        WiFiManagerPico::isEnabled()
+            ? "Disable WiFi"
+            : "Enable WiFi",
+        wifiToggleEvent
+    );
+
+    // Scan
+
+    createWiFiButton(
+        container,
+        "Scan Networks",
+        wifiScanButtonEvent
+    );
+
+    // Connect
+
+    createWiFiButton(
+        container,
+        "Connect to WiFi",
+        wifiConnectButtonEvent
+    );
+
+    // Disconnect
+
+    createWiFiButton(
+        container,
+        "Disconnect",
+        wifiDisconnectButtonEvent
+    );
+
+    // Hotspot
+
+    createWiFiButton(
+        container,
+        "WiFi Hotspot",
+        wifiHotspotButtonEvent
+    );
+
+    // Repeater
+
+    createWiFiButton(
+        container,
+        "WiFi Repeater",
+        wifiRepeaterButtonEvent
+    );
+
+    // Connected Devices
+
+    createWiFiButton(
+        container,
+        "Connected Devices",
+        wifiClientsButtonEvent
+    );
+}
+
+
+// ============================================================
+// END OF PART 6-A/4
+// ============================================================
+// ============================================================
+// PART 6-B/4
+// WIFI SCAN & CONNECT PAGE
+// ============================================================
+
+
+// ------------------------------------------------------------
+// WIFI KEYBOARD CONTROL
+// ------------------------------------------------------------
+
+static void hideWiFiKeyboard() {
+    if (ui.keyboard != nullptr) {
+        lv_obj_add_flag(
+            ui.keyboard,
+            LV_OBJ_FLAG_HIDDEN
+        );
+    }
+}
+
+
+static void wifiInputFocusEvent(lv_event_t *event) {
+    if (lv_event_get_code(event) != LV_EVENT_FOCUSED) {
+        return;
+    }
+
+    lv_obj_t *textarea =
+        static_cast<lv_obj_t *>(
+            lv_event_get_target(event)
+        );
+
+    if (ui.keyboard == nullptr) {
+        return;
+    }
+
+    lv_keyboard_set_textarea(
+        ui.keyboard,
+        textarea
+    );
+
+    lv_obj_clear_flag(
+        ui.keyboard,
+        LV_OBJ_FLAG_HIDDEN
+    );
+}
+
+
+// ------------------------------------------------------------
+// WIFI SCAN
+// ------------------------------------------------------------
+
+static void scanWiFiNetworks() {
+
+    if (!WiFiManagerPico::isEnabled()) {
+        showNotification(
+            "WiFi",
+            "Enable WiFi first",
+            NOTIFICATION_WARNING
+        );
+
+        return;
+    }
+
+    if (picoWiFiScanContainer == nullptr) {
+        return;
+    }
+
+    lv_obj_clean(picoWiFiScanContainer);
+
+    lv_obj_t *loadingLabel =
+        lv_label_create(picoWiFiScanContainer);
+
+    lv_label_set_text(
+        loadingLabel,
+        "Scanning networks..."
+    );
+
+    int networkCount =
+        WiFiManagerPico::scan();
+
+    lv_obj_clean(picoWiFiScanContainer);
+
+    if (networkCount < 0) {
+        lv_obj_t *errorLabel =
+            lv_label_create(picoWiFiScanContainer);
+
+        lv_label_set_text(
+            errorLabel,
+            "WiFi scan failed"
+        );
+
+        return;
+    }
+
+    if (networkCount == 0) {
+        lv_obj_t *emptyLabel =
+            lv_label_create(picoWiFiScanContainer);
+
+        lv_label_set_text(
+            emptyLabel,
+            "No networks found"
+        );
+
+        return;
+    }
+
+    int displayCount = networkCount;
+
+    if (displayCount > 12) {
+        displayCount = 12;
+    }
+
+    for (int i = 0; i < displayCount; i++) {
+
+        String ssid =
+            WiFiManagerPico::getNetworkSSID(i);
+
+        int rssi =
+            WiFiManagerPico::getNetworkRSSI(i);
+
+        bool secure =
+            WiFiManagerPico::isNetworkSecure(i);
+
+        lv_obj_t *networkLabel =
+            lv_label_create(picoWiFiScanContainer);
+
+        String networkText =
+            ssid +
+            "\nSignal: " +
+            String(rssi) +
+            " dBm | " +
+            (secure ? "Secured" : "Open");
+
+        lv_label_set_text(
+            networkLabel,
+            networkText.c_str()
+        );
+
+        lv_label_set_long_mode(
+            networkLabel,
+            LV_LABEL_LONG_WRAP
+        );
+
+        lv_obj_set_width(
+            networkLabel,
+            LV_PCT(100)
+        );
+
+        lv_obj_add_style(
+            networkLabel,
+            &styles.body,
+            0
+        );
+    }
+}
+
+
+// ------------------------------------------------------------
+// WIFI SCAN REFRESH CALLBACK
+// ------------------------------------------------------------
+
+static void wifiScanRefreshEvent(lv_event_t *event) {
+
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
+
+    scanWiFiNetworks();
+}
+
+
+// ------------------------------------------------------------
+// WIFI SCAN PAGE
+// ------------------------------------------------------------
+
+void showWiFiScanPage() {
+
+    lv_obj_t *container =
+        createSettingsContainer("Available Networks");
+
+    if (container == nullptr) {
+        return;
+    }
+
+    // Previous page keyboard was deleted by clearContent().
+    ui.keyboard = nullptr;
+
+    lv_obj_t *refreshButton =
+        lv_button_create(container);
+
+    lv_obj_set_width(
+        refreshButton,
+        LV_PCT(100)
+    );
+
+    lv_obj_set_height(
+        refreshButton,
+        42
+    );
+
+    lv_obj_add_style(
+        refreshButton,
+        &styles.primaryButton,
+        0
+    );
+
+    lv_obj_t *refreshLabel =
+        lv_label_create(refreshButton);
+
+    lv_label_set_text(
+        refreshLabel,
+        "Scan Again"
+    );
+
+    lv_obj_center(refreshLabel);
+
+    lv_obj_add_event_cb(
+        refreshButton,
+        wifiScanRefreshEvent,
+        LV_EVENT_CLICKED,
+        nullptr
+    );
+
+    picoWiFiScanContainer =
+        lv_obj_create(container);
+
+    lv_obj_set_width(
+        picoWiFiScanContainer,
+        LV_PCT(100)
+    );
+
+    lv_obj_set_height(
+        picoWiFiScanContainer,
+        LV_SIZE_CONTENT
+    );
+
+    lv_obj_set_flex_flow(
+        picoWiFiScanContainer,
+        LV_FLEX_FLOW_COLUMN
+    );
+
+    lv_obj_set_style_pad_all(
+        picoWiFiScanContainer,
+        8,
+        0
+    );
+
+    lv_obj_set_style_pad_gap(
+        picoWiFiScanContainer,
+        10,
+        0
+    );
+
+    lv_obj_set_style_bg_opa(
+        picoWiFiScanContainer,
+        LV_OPA_TRANSP,
+        0
+    );
+
+    lv_obj_set_style_border_width(
+        picoWiFiScanContainer,
+        0,
+        0
+    );
+
+    scanWiFiNetworks();
+}
+
+
+// ------------------------------------------------------------
+// WIFI CONNECT CALLBACK
+// ------------------------------------------------------------
+
+static void wifiConnectSubmitEvent(lv_event_t *event) {
+
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
+
+    if (picoWiFiSSIDInput == nullptr ||
+        picoWiFiPasswordInput == nullptr) {
+        return;
+    }
+
+    const char *ssid =
+        lv_textarea_get_text(
+            picoWiFiSSIDInput
+        );
+
+    const char *password =
+        lv_textarea_get_text(
+            picoWiFiPasswordInput
+        );
+
+    if (ssid == nullptr || strlen(ssid) == 0) {
+
+        showNotification(
+            "WiFi",
+            "Enter network name",
+            NOTIFICATION_WARNING
+        );
+
+        return;
+    }
+
+    if (!WiFiManagerPico::isEnabled()) {
+
+        showNotification(
+            "WiFi",
+            "Enable WiFi first",
+            NOTIFICATION_WARNING
+        );
+
+        return;
+    }
+
+    hideWiFiKeyboard();
+
+    bool requestAccepted =
+        WiFiManagerPico::connect(
+            ssid,
+            password
+        );
+
+    if (!requestAccepted) {
+
+        showNotification(
+            "WiFi",
+            "Connection request failed",
+            NOTIFICATION_WARNING
+        );
+
+        return;
+    }
+
+    // Save the network for future connection attempts.
+    WiFiManagerPico::saveNetwork(
+        ssid,
+        password
+    );
+
+    if (picoWiFiStatusLabel != nullptr) {
+        lv_label_set_text(
+            picoWiFiStatusLabel,
+            "Connecting to WiFi..."
+        );
+    }
+
+    showNotification(
+        "WiFi",
+        "Connection requested",
+        NOTIFICATION_INFO
+    );
+}
+
+
+// ------------------------------------------------------------
+// WIFI CONNECT PAGE
+// ------------------------------------------------------------
+
+void showWiFiConnectPage() {
+
+    lv_obj_t *container =
+        createSettingsContainer("Connect to WiFi");
+
+    if (container == nullptr) {
+        return;
+    }
+
+    // clearContent() deleted the previous keyboard.
+    ui.keyboard = nullptr;
+
+
+    // SSID LABEL
+
+    lv_obj_t *ssidLabel =
+        lv_label_create(container);
+
+    lv_label_set_text(
+        ssidLabel,
+        "Network Name (SSID)"
+    );
+
+    lv_obj_add_style(
+        ssidLabel,
+        &styles.body,
+        0
+    );
+
+
+    // SSID INPUT
+
+    picoWiFiSSIDInput =
+        lv_textarea_create(container);
+
+    lv_obj_set_width(
+        picoWiFiSSIDInput,
+        LV_PCT(100)
+    );
+
+    lv_textarea_set_one_line(
+        picoWiFiSSIDInput,
+        true
+    );
+
+    lv_textarea_set_max_length(
+        picoWiFiSSIDInput,
+        32
+    );
+
+    lv_textarea_set_placeholder_text(
+        picoWiFiSSIDInput,
+        "Enter WiFi name"
+    );
+
+    lv_obj_add_event_cb(
+        picoWiFiSSIDInput,
+        wifiInputFocusEvent,
+        LV_EVENT_FOCUSED,
+        nullptr
+    );
+
+
+    // PASSWORD LABEL
+
+    lv_obj_t *passwordLabel =
+        lv_label_create(container);
+
+    lv_label_set_text(
+        passwordLabel,
+        "WiFi Password"
+    );
+
+    lv_obj_add_style(
+        passwordLabel,
+        &styles.body,
+        0
+    );
+
+
+    // PASSWORD INPUT
+
+    picoWiFiPasswordInput =
+        lv_textarea_create(container);
+
+    lv_obj_set_width(
+        picoWiFiPasswordInput,
+        LV_PCT(100)
+    );
+
+    lv_textarea_set_one_line(
+        picoWiFiPasswordInput,
+        true
+    );
+
+    lv_textarea_set_password_mode(
+        picoWiFiPasswordInput,
+        true
+    );
+
+    lv_textarea_set_max_length(
+        picoWiFiPasswordInput,
+        63
+    );
+
+    lv_textarea_set_placeholder_text(
+        picoWiFiPasswordInput,
+        "Enter password"
+    );
+
+    lv_obj_add_event_cb(
+        picoWiFiPasswordInput,
+        wifiInputFocusEvent,
+        LV_EVENT_FOCUSED,
+        nullptr
+    );
+
+
+    // CONNECT BUTTON
+
+    lv_obj_t *connectButton =
+        lv_button_create(container);
+
+    lv_obj_set_width(
+        connectButton,
+        LV_PCT(100)
+    );
+
+    lv_obj_set_height(
+        connectButton,
+        46
+    );
+
+    lv_obj_add_style(
+        connectButton,
+        &styles.primaryButton,
+        0
+    );
+
+    lv_obj_t *connectLabel =
+        lv_label_create(connectButton);
+
+    lv_label_set_text(
+        connectLabel,
+        "Connect"
+    );
+
+    lv_obj_center(connectLabel);
+
+    lv_obj_add_event_cb(
+        connectButton,
+        wifiConnectSubmitEvent,
+        LV_EVENT_CLICKED,
+        nullptr
+    );
+
+
+    // ON-SCREEN KEYBOARD
+
+    ui.keyboard =
+        lv_keyboard_create(container);
+
+    lv_keyboard_set_mode(
+        ui.keyboard,
+        LV_KEYBOARD_MODE_TEXT_LOWER
+    );
+
+    lv_obj_set_width(
+        ui.keyboard,
+        LV_PCT(100)
+    );
+
+    lv_obj_add_flag(
+        ui.keyboard,
+        LV_OBJ_FLAG_HIDDEN
+    );
+}
+
+
+// ============================================================
+// END OF PART 6-B/4
+// ============================================================
+// ============================================================
+// PART 6-C/4
+// HOTSPOT, REPEATER & CLIENT MANAGEMENT
+// ============================================================
+
+
+// ------------------------------------------------------------
+// INPUT OBJECTS
+// ------------------------------------------------------------
+
+static lv_obj_t *picoHotspotSSIDInput = nullptr;
+static lv_obj_t *picoHotspotPasswordInput = nullptr;
+
+static lv_obj_t *picoRepeaterSSIDInput = nullptr;
+static lv_obj_t *picoRepeaterPasswordInput = nullptr;
+static lv_obj_t *picoRepeaterHotspotSSIDInput = nullptr;
+static lv_obj_t *picoRepeaterHotspotPasswordInput = nullptr;
+
+static lv_obj_t *picoWiFiClientsContainer = nullptr;
+
+
+// ------------------------------------------------------------
+// CLIENT ACTION DATA
+// ------------------------------------------------------------
+
+struct WiFiClientActionData {
+    uint8_t mac[6];
+};
+
+static WiFiClientActionData picoClientActionData[8];
+
+
+// ------------------------------------------------------------
+// COMMON INPUT CREATOR
+// ------------------------------------------------------------
+
+static lv_obj_t *createWiFiTextInput(
+    lv_obj_t *parent,
+    const char *placeholder,
+    uint32_t maxLength,
+    bool passwordMode
+) {
+    lv_obj_t *input = lv_textarea_create(parent);
+
+    lv_obj_set_width(input, LV_PCT(100));
+
+    lv_textarea_set_one_line(input, true);
+    lv_textarea_set_max_length(input, maxLength);
+    lv_textarea_set_placeholder_text(input, placeholder);
+    lv_textarea_set_password_mode(input, passwordMode);
+
+    lv_obj_add_event_cb(
+        input,
+        wifiInputFocusEvent,
+        LV_EVENT_FOCUSED,
+        nullptr
+    );
+
+    return input;
+}
+
+
+// ------------------------------------------------------------
+// COMMON KEYBOARD CREATOR
+// ------------------------------------------------------------
+
+static void createWiFiKeyboard(lv_obj_t *parent) {
+
+    ui.keyboard = lv_keyboard_create(parent);
+
+    lv_keyboard_set_mode(
+        ui.keyboard,
+        LV_KEYBOARD_MODE_TEXT_LOWER
+    );
+
+    lv_obj_set_width(
+        ui.keyboard,
+        LV_PCT(100)
+    );
+
+    lv_obj_add_flag(
+        ui.keyboard,
+        LV_OBJ_FLAG_HIDDEN
+    );
+}
+
+
+// ============================================================
+// HOTSPOT
+// ============================================================
+
+static void wifiHotspotStartEvent(lv_event_t *event) {
+
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
+
+    if (!picoHotspotSSIDInput ||
+        !picoHotspotPasswordInput) {
+        return;
+    }
+
+    const char *ssid =
+        lv_textarea_get_text(picoHotspotSSIDInput);
+
+    const char *password =
+        lv_textarea_get_text(picoHotspotPasswordInput);
+
+    if (!ssid || strlen(ssid) == 0) {
+        showNotification(
+            "Hotspot",
+            "Enter hotspot name",
+            NOTIFICATION_WARNING
+        );
+        return;
+    }
+
+    if (password &&
+        strlen(password) > 0 &&
+        strlen(password) < 8) {
+
+        showNotification(
+            "Hotspot",
+            "Password needs 8 characters",
+            NOTIFICATION_WARNING
+        );
+        return;
+    }
+
+    hideWiFiKeyboard();
+
+    if (!WiFiManagerPico::startHotspot(ssid, password)) {
+        showNotification(
+            "Hotspot",
+            "Could not start hotspot",
+            NOTIFICATION_WARNING
+        );
+        return;
+    }
+
+    showNotification(
+        "Hotspot",
+        "Hotspot started",
+        NOTIFICATION_INFO
+    );
+
+    showWiFiHotspotPage();
+}
+
+
+static void wifiHotspotStopEvent(lv_event_t *event) {
+
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
+
+    WiFiManagerPico::stopHotspot();
+
+    showNotification(
+        "Hotspot",
+        "Hotspot stopped",
+        NOTIFICATION_INFO
+    );
+
+    showWiFiHotspotPage();
+}
+
+
+void showWiFiHotspotPage() {
+
+    lv_obj_t *container =
+        createSettingsContainer("PICO Hotspot");
+
+    if (!container) return;
+
+    ui.keyboard = nullptr;
+
+    if (WiFiManagerPico::isHotspotActive()) {
+
+        String statusText =
+            "Status: Active\nSSID: " +
+            WiFiManagerPico::getHotspotSSID() +
+            "\nIP Address: " +
+            WiFiManagerPico::getHotspotIP() +
+            "\nConnected Devices: " +
+            String(WiFiManagerPico::getHotspotClientCount());
+
+        lv_obj_t *statusLabel =
+            lv_label_create(container);
+
+        lv_label_set_text(
+            statusLabel,
+            statusText.c_str()
+        );
+
+        lv_obj_set_width(statusLabel, LV_PCT(100));
+
+        lv_label_set_long_mode(
+            statusLabel,
+            LV_LABEL_LONG_WRAP
+        );
+
+        lv_obj_add_style(
+            statusLabel,
+            &styles.body,
+            0
+        );
+
+        lv_obj_t *stopButton =
+            lv_button_create(container);
+
+        lv_obj_set_width(stopButton, LV_PCT(100));
+        lv_obj_set_height(stopButton, 44);
+
+        lv_obj_add_style(
+            stopButton,
+            &styles.secondaryButton,
+            0
+        );
+
+        lv_obj_t *label =
+            lv_label_create(stopButton);
+
+        lv_label_set_text(label, "Stop Hotspot");
+        lv_obj_center(label);
+
+        lv_obj_add_event_cb(
+            stopButton,
+            wifiHotspotStopEvent,
+            LV_EVENT_CLICKED,
+            nullptr
+        );
+
+        return;
+    }
+
+    lv_obj_t *ssidLabel =
+        lv_label_create(container);
+
+    lv_label_set_text(ssidLabel, "Hotspot Name");
+
+    picoHotspotSSIDInput =
+        createWiFiTextInput(
+            container,
+            "Enter hotspot name",
+            32,
+            false
+        );
+
+    lv_obj_t *passwordLabel =
+        lv_label_create(container);
+
+    lv_label_set_text(
+        passwordLabel,
+        "Hotspot Password (optional)"
+    );
+
+    picoHotspotPasswordInput =
+        createWiFiTextInput(
+            container,
+            "Leave blank for open hotspot",
+            63,
+            true
+        );
+
+    lv_obj_t *startButton =
+        lv_button_create(container);
+
+    lv_obj_set_width(startButton, LV_PCT(100));
+    lv_obj_set_height(startButton, 44);
+
+    lv_obj_add_style(
+        startButton,
+        &styles.primaryButton,
+        0
+    );
+
+    lv_obj_t *label =
+        lv_label_create(startButton);
+
+    lv_label_set_text(label, "Start Hotspot");
+    lv_obj_center(label);
+
+    lv_obj_add_event_cb(
+        startButton,
+        wifiHotspotStartEvent,
+        LV_EVENT_CLICKED,
+        nullptr
+    );
+
+    createWiFiKeyboard(container);
+}
+
+
+// ============================================================
+// WIFI REPEATER
+// ============================================================
+
+static void wifiRepeaterStartEvent(lv_event_t *event) {
+
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
+
+    if (!picoRepeaterSSIDInput ||
+        !picoRepeaterPasswordInput ||
+        !picoRepeaterHotspotSSIDInput ||
+        !picoRepeaterHotspotPasswordInput) {
+        return;
+    }
+
+    const char *upstreamSSID =
+        lv_textarea_get_text(picoRepeaterSSIDInput);
+
+    const char *upstreamPassword =
+        lv_textarea_get_text(picoRepeaterPasswordInput);
+
+    const char *hotspotSSID =
+        lv_textarea_get_text(picoRepeaterHotspotSSIDInput);
+
+    const char *hotspotPassword =
+        lv_textarea_get_text(picoRepeaterHotspotPasswordInput);
+
+    if (!upstreamSSID || strlen(upstreamSSID) == 0 ||
+        !hotspotSSID || strlen(hotspotSSID) == 0) {
+
+        showNotification(
+            "Repeater",
+            "Enter both network names",
+            NOTIFICATION_WARNING
+        );
+        return;
+    }
+
+    if (!hotspotPassword ||
+        strlen(hotspotPassword) < 8) {
+
+        showNotification(
+            "Repeater",
+            "New password needs 8 characters",
+            NOTIFICATION_WARNING
+        );
+        return;
+    }
+
+    hideWiFiKeyboard();
+
+    if (!WiFiManagerPico::startRepeater(
+            upstreamSSID,
+            upstreamPassword,
+            hotspotSSID,
+            hotspotPassword
+        )) {
+
+        showNotification(
+            "Repeater",
+            "Could not start repeater",
+            NOTIFICATION_WARNING
+        );
+        return;
+    }
+
+    showNotification(
+        "Repeater",
+        "Repeater connection started",
+        NOTIFICATION_INFO
+    );
+
+    showWiFiRepeaterPage();
+}
+
+
+static void wifiRepeaterStopEvent(lv_event_t *event) {
+
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
+
+    WiFiManagerPico::stopRepeater();
+
+    showNotification(
+        "Repeater",
+        "Repeater stopped",
+        NOTIFICATION_INFO
+    );
+
+    showWiFiRepeaterPage();
+}
+
+
+void showWiFiRepeaterPage() {
+
+    lv_obj_t *container =
+        createSettingsContainer("WiFi Repeater");
+
+    if (!container) return;
+
+    ui.keyboard = nullptr;
+
+    if (WiFiManagerPico::isRepeaterEnabled()) {
+
+        String statusText =
+            WiFiManagerPico::isRepeaterConnected()
+            ? "Upstream WiFi: Connected"
+            : "Upstream WiFi: Connecting...";
+
+        statusText += "\nInternet Sharing: ";
+
+        statusText +=
+            WiFiManagerPico::isInternetSharingActive()
+            ? "Active"
+            : "Waiting";
+
+        lv_obj_t *statusLabel =
+            lv_label_create(container);
+
+        lv_label_set_text(
+            statusLabel,
+            statusText.c_str()
+        );
+
+        lv_obj_set_width(statusLabel, LV_PCT(100));
+
+        lv_label_set_long_mode(
+            statusLabel,
+            LV_LABEL_LONG_WRAP
+        );
+
+        lv_obj_add_style(
+            statusLabel,
+            &styles.body,
+            0
+        );
+
+        lv_obj_t *stopButton =
+            lv_button_create(container);
+
+        lv_obj_set_width(stopButton, LV_PCT(100));
+        lv_obj_set_height(stopButton, 44);
+
+        lv_obj_add_style(
+            stopButton,
+            &styles.secondaryButton,
+            0
+        );
+
+        lv_obj_t *label =
+            lv_label_create(stopButton);
+
+        lv_label_set_text(label, "Stop Repeater");
+        lv_obj_center(label);
+
+        lv_obj_add_event_cb(
+            stopButton,
+            wifiRepeaterStopEvent,
+            LV_EVENT_CLICKED,
+            nullptr
+        );
+
+        return;
+    }
+
+    lv_obj_t *label1 =
+        lv_label_create(container);
+
+    lv_label_set_text(label1, "Existing WiFi Name");
+
+    picoRepeaterSSIDInput =
+        createWiFiTextInput(
+            container,
+            "Existing WiFi SSID",
+            32,
+            false
+        );
+
+    lv_obj_t *label2 =
+        lv_label_create(container);
+
+    lv_label_set_text(label2, "Existing WiFi Password");
+
+    picoRepeaterPasswordInput =
+        createWiFiTextInput(
+            container,
+            "Existing WiFi password",
+            63,
+            true
+        );
+
+    lv_obj_t *label3 =
+        lv_label_create(container);
+
+    lv_label_set_text(
+        label3,
+        "PICO Repeater WiFi Name"
+    );
+
+    picoRepeaterHotspotSSIDInput =
+        createWiFiTextInput(
+            container,
+            "New WiFi name",
+            32,
+            false
+        );
+
+    lv_obj_t *label4 =
+        lv_label_create(container);
+
+    lv_label_set_text(
+        label4,
+        "PICO Repeater Password"
+    );
+
+    picoRepeaterHotspotPasswordInput =
+        createWiFiTextInput(
+            container,
+            "New password (minimum 8)",
+            63,
+            true
+        );
+
+    lv_obj_t *startButton =
+        lv_button_create(container);
+
+    lv_obj_set_width(startButton, LV_PCT(100));
+    lv_obj_set_height(startButton, 44);
+
+    lv_obj_add_style(
+        startButton,
+        &styles.primaryButton,
+        0
+    );
+
+    lv_obj_t *label =
+        lv_label_create(startButton);
+
+    lv_label_set_text(label, "Start Repeater");
+    lv_obj_center(label);
+
+    lv_obj_add_event_cb(
+        startButton,
+        wifiRepeaterStartEvent,
+        LV_EVENT_CLICKED,
+        nullptr
+    );
+
+    createWiFiKeyboard(container);
+}
+
+
+// ============================================================
+// CONNECTED DEVICE ACTIONS
+// ============================================================
+
+
+// Disconnect one connected device.
+static void wifiClientDisconnectEvent(lv_event_t *event) {
+
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
+
+    WiFiClientActionData *data =
+        static_cast<WiFiClientActionData *>(
+            lv_event_get_user_data(event)
+        );
+
+    if (!data) return;
+
+    if (!WiFiManagerPico::disconnectClient(data->mac)) {
+
+        showNotification(
+            "Device",
+            "Disconnect failed",
+            NOTIFICATION_WARNING
+        );
+
+        return;
+    }
+
+    showNotification(
+        "Device",
+        "Device disconnected",
+        NOTIFICATION_INFO
+    );
+
+    showWiFiClientsPage();
+}
+
+
+// Block one device.
+static void wifiClientBlockEvent(lv_event_t *event) {
+
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
+
+    WiFiClientActionData *data =
+        static_cast<WiFiClientActionData *>(
+            lv_event_get_user_data(event)
+        );
+
+    if (!data) return;
+
+    if (!WiFiManagerPico::blockClient(data->mac)) {
+
+        showNotification(
+            "Device",
+            "Could not block device",
+            NOTIFICATION_WARNING
+        );
+
+        return;
+    }
+
+    showNotification(
+        "Device",
+        "Device blocked",
+        NOTIFICATION_INFO
+    );
+
+    showWiFiClientsPage();
+}
+
+
+// Unblock one device.
+static void wifiClientUnblockEvent(lv_event_t *event) {
+
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
+
+    WiFiClientActionData *data =
+        static_cast<WiFiClientActionData *>(
+            lv_event_get_user_data(event)
+        );
+
+    if (!data) return;
+
+    if (!WiFiManagerPico::unblockClient(data->mac)) {
+
+        showNotification(
+            "Device",
+            "Could not unblock device",
+            NOTIFICATION_WARNING
+        );
+
+        return;
+    }
+
+    showNotification(
+        "Device",
+        "Device unblocked",
+        NOTIFICATION_INFO
+    );
+
+    showWiFiClientsPage();
+}
+
+
+// ------------------------------------------------------------
+// CLIENT ACTION BUTTON CREATOR
+// ------------------------------------------------------------
+
+static lv_obj_t *createWiFiClientActionButton(
+    lv_obj_t *parent,
+    const char *buttonText,
+    lv_event_cb_t callback,
+    WiFiClientActionData *data,
+    bool primary
+) {
+    lv_obj_t *button =
+        lv_button_create(parent);
+
+    lv_obj_set_height(button, 38);
+
+    lv_obj_add_style(
+        button,
+        primary
+            ? &styles.primaryButton
+            : &styles.secondaryButton,
+        0
+    );
+
+    lv_obj_t *label =
+        lv_label_create(button);
+
+    lv_label_set_text(
+        label,
+        buttonText
+    );
+
+    lv_obj_center(label);
+
+    lv_obj_add_event_cb(
+        button,
+        callback,
+        LV_EVENT_CLICKED,
+        data
+    );
+
+    return button;
+}
+
+
+// ------------------------------------------------------------
+// CONNECTED DEVICES PAGE
+// ------------------------------------------------------------
+
+void showWiFiClientsPage() {
+
+    lv_obj_t *container =
+        createSettingsContainer("Connected Devices");
+
+    if (!container) return;
+
+    ui.keyboard = nullptr;
+
+    picoWiFiClientsContainer =
+        lv_obj_create(container);
+
+    lv_obj_set_width(
+        picoWiFiClientsContainer,
+        LV_PCT(100)
+    );
+
+    lv_obj_set_height(
+        picoWiFiClientsContainer,
+        LV_SIZE_CONTENT
+    );
+
+    lv_obj_set_flex_flow(
+        picoWiFiClientsContainer,
+        LV_FLEX_FLOW_COLUMN
+    );
+
+    lv_obj_set_style_pad_all(
+        picoWiFiClientsContainer,
+        8,
+        0
+    );
+
+    lv_obj_set_style_pad_gap(
+        picoWiFiClientsContainer,
+        10,
+        0
+    );
+
+    lv_obj_set_style_bg_opa(
+        picoWiFiClientsContainer,
+        LV_OPA_TRANSP,
+        0
+    );
+
+    lv_obj_set_style_border_width(
+        picoWiFiClientsContainer,
+        0,
+        0
+    );
+
+    int clientCount =
+        WiFiManagerPico::getClientCount();
+
+    if (clientCount <= 0) {
+
+        lv_obj_t *emptyLabel =
+            lv_label_create(
+                picoWiFiClientsContainer
+            );
+
+        lv_label_set_text(
+            emptyLabel,
+            "No connected devices"
+        );
+
+        lv_obj_add_style(
+            emptyLabel,
+            &styles.body,
+            0
+        );
+
+        return;
+    }
+
+    if (clientCount > 8) {
+        clientCount = 8;
+    }
+
+    for (int i = 0; i < clientCount; i++) {
+
+        WiFiManagerPico::ClientInfo client;
+
+        if (!WiFiManagerPico::getClientInfo(
+                i,
+                client
+            )) {
+            continue;
+        }
+
+        memcpy(
+            picoClientActionData[i].mac,
+            client.mac,
+            6
+        );
+
+        char macText[18];
+
+        snprintf(
+            macText,
+            sizeof(macText),
+            "%02X:%02X:%02X:%02X:%02X:%02X",
+            client.mac[0],
+            client.mac[1],
+            client.mac[2],
+            client.mac[3],
+            client.mac[4],
+            client.mac[5]
+        );
+
+        char deviceText[64];
+
+        snprintf(
+            deviceText,
+            sizeof(deviceText),
+            "Device %d\nMAC: %s\nSignal: %d dBm",
+            i + 1,
+            macText,
+            client.rssi
+        );
+
+        lv_obj_t *deviceBox =
+            lv_obj_create(
+                picoWiFiClientsContainer
+            );
+
+        lv_obj_set_width(
+            deviceBox,
+            LV_PCT(100)
+        );
+
+        lv_obj_set_height(
+            deviceBox,
+            LV_SIZE_CONTENT
+        );
+
+        lv_obj_set_flex_flow(
+            deviceBox,
+            LV_FLEX_FLOW_COLUMN
+        );
+
+        lv_obj_set_style_pad_all(
+            deviceBox,
+            8,
+            0
+        );
+
+        lv_obj_set_style_pad_gap(
+            deviceBox,
+            6,
+            0
+        );
+
+        lv_obj_t *deviceLabel =
+            lv_label_create(deviceBox);
+
+        lv_label_set_text(
+            deviceLabel,
+            deviceText
+        );
+
+        lv_obj_set_width(
+            deviceLabel,
+            LV_PCT(100)
+        );
+
+        lv_label_set_long_mode(
+            deviceLabel,
+            LV_LABEL_LONG_WRAP
+        );
+
+        lv_obj_add_style(
+            deviceLabel,
+            &styles.body,
+            0
+        );
+
+
+        // DISCONNECT BUTTON
+
+        createWiFiClientActionButton(
+            deviceBox,
+            "Disconnect",
+            wifiClientDisconnectEvent,
+            &picoClientActionData[i],
+            false
+        );
+
+
+        // BLOCK BUTTON
+
+        createWiFiClientActionButton(
+            deviceBox,
+            "Block Device",
+            wifiClientBlockEvent,
+            &picoClientActionData[i],
+            true
+        );
+    }
+}
+
+
+// ============================================================
+// END OF PART 6-C/4
+// ============================================================
+// ============================================================
+// PART 6-D/4
+// PAGE ROUTER - WIFI INTEGRATION
+// ============================================================
+
+static void renderCurrentPage() {
+
+    clearContent();
+
+    switch (systemState.currentPage) {
+
+        case UIPage::HOME:
+            createHomeScreen();
+            break;
+
+        case UIPage::SETTINGS:
+            showSettingsPage();
+            break;
+
+        case UIPage::DISPLAY_SETTINGS:
+            showDisplaySettingsPage();
+            break;
+
+        case UIPage::SOUND_SETTINGS:
+            showSoundSettingsPage();
+            break;
+
+        case UIPage::SYSTEM_SETTINGS:
+            showSystemSettingsPage();
+            break;
+
+        // ----------------------------------------------------
+        // WIFI PAGES
+        // ----------------------------------------------------
+
+        case UIPage::WIFI:
+            showWiFiPage();
+            break;
+
+        case UIPage::WIFI_SCAN:
+            showWiFiScanPage();
+            break;
+
+        case UIPage::WIFI_CONNECT:
+            showWiFiConnectPage();
+            break;
+
+        case UIPage::WIFI_HOTSPOT:
+            showWiFiHotspotPage();
+            break;
+
+        case UIPage::WIFI_REPEATER:
+            showWiFiRepeaterPage();
+            break;
+
+        case UIPage::WIFI_CLIENTS:
+            showWiFiClientsPage();
+            break;
+
+        // ----------------------------------------------------
+        // FILE MANAGER
+        // ----------------------------------------------------
+
+        case UIPage::FILE_MANAGER:
+            showFileManagerPage();
+            break;
+
+        case UIPage::STORAGE_INFO:
+            showStoragePage();
+            break;
+
+        // ----------------------------------------------------
+        // INTERNET & MEDIA
+        // ----------------------------------------------------
+
+        case UIPage::BROWSER:
+            showBrowserPage();
+            break;
+
+        case UIPage::GOOGLE:
+            showGooglePage();
+            break;
+
+        case UIPage::YOUTUBE:
+            showYouTubePage();
+            break;
+
+        case UIPage::GALLERY:
+            showGalleryPage();
+            break;
+
+        case UIPage::VIDEO_PLAYER:
+            showVideoPlayerPage();
+            break;
+
+        case UIPage::MUSIC_PLAYER:
+            showMusicPlayerPage();
+            break;
+
+        case UIPage::MEDIA_PLAYER:
+            showMediaPlayerPage();
+            break;
+
+        case UIPage::PHONE_LINK:
+            showPhoneLinkPage();
+            break;
+
+        // ----------------------------------------------------
+        // OWNER APPLICATIONS
+        // ----------------------------------------------------
+
+        case UIPage::GAMES:
+            showGamesPage();
+            break;
+
+        case UIPage::MODELS_3D:
+            show3DModelsPage();
+            break;
+
+        case UIPage::STUDY:
+            showStudyPage();
+            break;
+
+        case UIPage::NOTES:
+            showNotesPage();
+            break;
+
+        // ----------------------------------------------------
+        // AI
+        // ----------------------------------------------------
+
+        case UIPage::AI_ASSISTANT:
+            showAIAssistantPage();
+            break;
+
+        case UIPage::VOICE_CONTROL:
+            showVoiceControlPage();
+            break;
+
+        // ----------------------------------------------------
+        // DEFAULT
+        // ----------------------------------------------------
+
+        default:
+            systemState.currentPage = UIPage::HOME;
+            createHomeScreen();
+            break;
+    }
+
+    updatePageHeader();
+}
+
+
+// ============================================================
+// NAVIGATION INTEGRATION
+// ============================================================
+
+static void refreshCurrentPage() {
+    renderCurrentPage();
+}
+
+
+static void updateNavigationState() {
+
+    if (ui.content == nullptr) {
+        return;
+    }
+
+    if (!checkModePageAccess(systemState.currentPage)) {
+
+        systemState.currentPage = UIPage::HOME;
+
+        navigationState.count = 0;
+        navigationState.currentIndex = 0;
+
+        renderCurrentPage();
+    }
+}
