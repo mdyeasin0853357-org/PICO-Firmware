@@ -23,6 +23,7 @@ namespace PicoUI {
     ABOUT,
     AI_ASSISTANT,
     BROWSER,
+    WALLPAPER,
     FILE_MANAGER,
     GALLERY,
     VIDEO_PLAYER,
@@ -50,5 +51,9 @@ namespace PicoUI {
 
   void goHome();
   void goBack();
+
+  // Internal page helpers shared by UI event callbacks.
+  void applyHomeWallpaper();
+  void createWallpaperPage();
 
 }
